@@ -1178,7 +1178,7 @@ function slashCommands() {
   return [...refs,
     { name: "new-task", act: () => taskModal(), hint: "make a task in this channel" },
     { name: "bookmark", act: () => S.view?.type === "channel" ? bookmarksModal() : toast("bookmarks belong to a channel", true), hint: "this channel's bookmarks" },
-    { name: "help", act: () => toast("/task, /project … insert a reference; @name wakes; :name for emoji; paste a picture to attach"), hint: "what you can type" }];
+    { name: "help", act: () => toast("/task, /project … insert a reference; @name wakes; #channel links; :name for emoji; select text and Ctrl/⌘K to link it; paste a picture to attach"), hint: "what you can type" }];
 }
 function slashSuggest(before) {
   const m = before.match(/(?:^|\s)\/([a-z-]*)(?: ([^\n]*))?$/);
@@ -1749,10 +1749,37 @@ $("#search-results").addEventListener("click", async (e) => {
   const el = document.querySelector(`.msg[data-id="${CSS.escape(id || "")}"]`);
   if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); } else if (id) openThread(id);
 });
+// Ctrl/⌘K searches; on text selected in a message box, it makes a link.
 document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#search").focus(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    const ta = e.target.closest?.("#input, .thread-compose textarea, .edit-box textarea");
+    if (ta && ta.selectionStart !== ta.selectionEnd) return linkModal(ta);
+    $("#search").focus();
+  }
   if (e.key === "Escape") $("#search-results").classList.add("hidden");
 });
+
+// The selection becomes [text](link), the markdown written for you. A
+// selected web address is the link, and the text is asked for instead.
+function linkModal(ta) {
+  const a = ta.selectionStart, b = ta.selectionEnd;
+  const sel = ta.value.slice(a, b).trim();
+  const isURL = /^https?:\/\/\S+$/i.test(sel);
+  modal(`<h3>Link</h3><label>Text</label><input type="text" name="text" value="${esc(isURL ? "" : sel)}" placeholder="${isURL ? "what to show (the address, if empty)" : ""}">
+    <label>Link</label><input type="text" name="url" value="${esc(isURL ? sel : "")}" placeholder="https://…, go/name or a file path" required>`,
+    async (fd) => {
+      const url = String(fd.get("url") || "").trim().replace(/[()\s]/g, (c) => ({ "(": "%28", ")": "%29" }[c] || "%20"));
+      const text = String(fd.get("text") || "").replace(/[[\]\n]/g, "").trim() || url;
+      const md = `[${text}](${url})`;
+      ta.value = ta.value.slice(0, a) + md + ta.value.slice(b);
+      ta.selectionStart = ta.selectionEnd = a + md.length; ta.focus();
+      ta.dispatchEvent(new Event("input", { bubbles: true }));       // kept as a draft, like typing
+    });
+  const form = $("#modal-card form");
+  form.querySelector(`[name=${isURL ? "text" : "url"}]`).focus();
+  form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { $("#modal").classList.add("hidden"); ta.focus(); } });
+}
 
 // --- resizable panes ----------------------------------------------------------------
 
@@ -1762,14 +1789,19 @@ function applyLayout() {
   $("#drawer").style.width = LAYOUT.drawer ? LAYOUT.drawer + "px" : "";
   $(".left .discourse").style.flex = LAYOUT.ops ? `0 0 ${LAYOUT.ops}%` : "";
   $(".left .ops").style.flex = LAYOUT.ops ? "1 1 0" : "";
+  $("#input").style.height = LAYOUT.composer ? LAYOUT.composer + "px" : "";
 }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 document.addEventListener("mousedown", (e) => {
   const sp = e.target.closest(".splitter"); if (!sp) return;
   e.preventDefault();
   const which = sp.dataset.split; const left = $(".left").getBoundingClientRect();
-  sp.classList.add("active"); document.body.classList.add("dragging", which === "ops" ? "row" : "col");
+  // The message box grows from its top edge, upward: its bottom is the
+  // bottom of the window, so a handle there had no room to move.
+  const startY = e.clientY, startH = $("#input").offsetHeight;
+  sp.classList.add("active"); document.body.classList.add("dragging", ["ops", "composer"].includes(which) ? "row" : "col");
   const move = (ev) => {
+    if (which === "composer") LAYOUT.composer = clamp(startH + startY - ev.clientY, 44, Math.round(innerHeight * 0.7));
     if (which === "left") LAYOUT.left = clamp(ev.clientX - left.left, 180, Math.min(640, innerWidth - 420));
     if (which === "drawer") LAYOUT.drawer = clamp(innerWidth - ev.clientX, 300, Math.min(1000, innerWidth - 480));
     if (which === "ops") LAYOUT.ops = clamp((ev.clientY - left.top) / left.height * 100, 12, 88);

@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.22.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.23.0"
 a-team
 ```
 
@@ -241,7 +241,16 @@ untick that and pick some.
   `↪ #billing`; `[text](link)` keeps your text. Clicking one stays in the
   tab; a link to another team loads that team.
 - **Markdown**: headings, lists and checklists, tables, quotes, code, links
-  and images.
+  and images. To make a link without typing the brackets, select the text
+  in the message box, a thread reply box or a message you are editing and
+  press Ctrl+K (⌘K on a Mac). A small **Link** dialog opens with **Text**
+  filled from your selection and the cursor in **Link**, which takes a
+  web address, a go link or a file path; **Save** replaces the selection
+  with `[text](link)`. If what you selected is itself a web address, it
+  fills **Link** and the dialog asks for the text instead; leave the text
+  empty and the address is shown. Parentheses and spaces in the address
+  are escaped so the link is not cut short, and brackets are dropped from
+  the text. Escape closes the dialog and puts you back in the box.
 - **Times** are shown in full, as day, date, time and zone, in your time
   zone and 12- or 24-hour clock (⚙ Preferences, kept in this browser).
 - **Colors.** ⚙ Preferences has **Colors**: Match the system (the
@@ -380,8 +389,14 @@ untick that and pick some.
   highlighted and flagged with a red `@` on the channel. Set your name in
   Admin → Agents → **You** and agents know you as `@Matt`.
 - **Panes resize**: drag the edges of the sidebar and the drawer, and the
-  divider inside the sidebar. A double-click resets one.
-- **Search** (⌘K / Ctrl+K) covers messages, tasks and the team's norms.
+  divider inside the sidebar. A double-click resets one. The message box
+  resizes from its top edge, where a small grip sits at the upper right:
+  drag it up to make the box taller and the messages above give way,
+  between 44px and 70% of the window. Its height is kept in this browser
+  with the other pane sizes, and a double-click on the edge resets it.
+  Thread reply boxes are not resized this way.
+- **Search** (⌘K / Ctrl+K, with nothing selected in a text box) covers
+  messages, tasks and the team's norms.
 - **Team wiki** opens the team's `NORMS.md` and every agent's saved memories
   in a new tab. A NORMS.md section whose first lines include a `Triggers:`
   line, such as `Triggers: send_to_teammate(user)`, comes up in front of

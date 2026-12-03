@@ -7,6 +7,32 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.23.0] - 2026-12-03
+
+### Added
+- **Ctrl/⌘K on selected text makes a link.** Select text in the message
+  box, a thread reply box or a message you are editing, then press Ctrl+K
+  (⌘K on a Mac). A small **Link** dialog opens with **Text** filled from
+  the selection and the cursor in **Link**, which takes a web address, a
+  go link or a file path; **Save** replaces the selection with
+  `[text](link)`. If the selection is itself a web address, it fills
+  **Link** and the dialog asks for the text instead; empty text shows the
+  address. Parentheses and spaces in the address are escaped so the link
+  is not cut short, and brackets are dropped from the text. Escape closes
+  the dialog and puts you back in the box. With nothing selected, Ctrl/⌘K
+  still opens search, as before. The `/help` hint mentions it.
+
+### Changed
+- **The message box is resized from its top edge.** It used to have the
+  browser's own resize handle at its lower right corner, and since the box
+  sits at the bottom of the window that handle could barely move. The
+  corner handle is gone. The box's top edge is now the handle, with a
+  small grip drawn at its upper right: drag it up to make the box taller
+  and the messages above give way. The height is kept per browser with
+  the other pane sizes, and double-clicking the edge resets it, as with
+  the other splitters. It stays between 44px and 70% of the window. This
+  is the main message box only; thread reply boxes are unchanged.
+
 ## [4.22.0] - 2026-12-03
 
 ### Added
@@ -1548,7 +1574,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.22.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.23.0...HEAD
+[4.23.0]: https://github.com/roelle/a-team/compare/v4.22.0...v4.23.0
 [4.22.0]: https://github.com/roelle/a-team/compare/v4.21.0...v4.22.0
 [4.21.0]: https://github.com/roelle/a-team/compare/v4.20.0...v4.21.0
 [4.20.0]: https://github.com/roelle/a-team/compare/v4.19.0...v4.20.0

@@ -149,7 +149,8 @@ pre.code .copy-code.done { color: var(--good, #2e8b57); }
 .empty { color: var(--dim); padding: 40px; text-align: center; }
 
 .composer { border-top: 1px solid var(--line); padding: 10px 18px 12px; position: relative; }
-.composer textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: var(--radius);
+/* sized by dragging its top edge (the grip at the upper right), not the browser's corner */
+.composer textarea { width: 100%; resize: none; border: 1px solid var(--line); border-radius: var(--radius);
                      padding: 8px 10px; background: var(--bg); color: var(--fg); font: inherit; }
 .composer-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .composer-row select { border: 1px solid var(--line); border-radius: 6px; padding: 4px; background: var(--bg); color: var(--fg); }
@@ -204,6 +205,10 @@ pre.code .copy-code.done { color: var(--good, #2e8b57); }
 .splitter.v { width: 6px; margin: 0 -3px; cursor: col-resize; }
 .splitter.h { height: 6px; margin: -3px 0; cursor: row-resize; }
 .splitter:hover, body.dragging .splitter.active { background: var(--accent); opacity: .5; }
+/* the message box's top edge, with a grip at its right end */
+.splitter.composer-grip { position: absolute; top: -4px; left: 0; right: 0; height: 9px; margin: 0; }
+.splitter.composer-grip::after { content: ""; position: absolute; right: 22px; top: 1px; width: 26px; height: 3px;
+  border-top: 1px solid var(--dim); border-bottom: 1px solid var(--dim); opacity: .7; }
 body.dragging { user-select: none; }
 body.dragging.col { cursor: col-resize; } body.dragging.row { cursor: row-resize; }
 .left section.discourse { flex: 1 1 50%; }
