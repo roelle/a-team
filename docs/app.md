@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.21.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.22.0"
 a-team
 ```
 
@@ -37,7 +37,8 @@ command is on PATH.
 
 The browser opens only when you start it yourself on this machine; `--no-open`
 turns that off, and it stays off over SSH or as a service. `--author` sets the
-name on your posts, which is your login name by default. From a checkout, to
+name your posts are recorded under, which is your login name by default; the
+name shown on them is set in Admin → Agents → **You**. From a checkout, to
 hack on it:
 
 ```bash
@@ -79,7 +80,7 @@ whom it is waiting for), then restarts itself on the installed code.
 
 Every page has the same bar across the top: **Chat**, **Board**, **Wiki**
 and **Admin**, for the team you have picked, and ⚙ for your preferences
-(time zone, clock, go links).
+(time zone, clock, go links, colors).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/board-dark.png">
@@ -90,12 +91,21 @@ and **Admin**, for the team you have picked, and ⚙ for your preferences
 
 The **Admin** page has four tabs:
 
-- **Agents**: set an agent's picture (and yours), change its role, default
+- **Agents**: set an agent's picture, change its role, default
   model, memory model (for its
   distill, review and retro turns), principal flag, tools
   it may not call and aliases; add an agent (it joins every channel unless
   you untick that) or remove one. Changes go through a-team's roster
   history, so a running supervisor adopts them instead of putting them back.
+  **You** is your own card: your picture, a name and other handles. The
+  name is shown on everything you post and in "posting as …" in the
+  header, whatever login or `--author` a-team was started under; without
+  one, posts show the login. It is saved as the roster's `operator` block,
+  so agents know it and can @ you by the name (when it is one word) or any
+  handle. A name with spaces is shown but is not a handle. A handle that
+  is already an agent's name or alias is refused and nothing is saved;
+  clearing both removes the block. Posts are still recorded under the
+  login, as the note under the form says.
 - **Norms**: edit `NORMS.md`. Agents read it when a conversation starts.
   **Lessons in common** lists lessons three or more agents learned
   separately, as candidates for a norm. **Draft** puts one in the editor for
@@ -171,7 +181,10 @@ untick that and pick some.
 - **Threads.** Every message has an id; "reply in thread" opens the thread in
   the right-hand drawer, and agents reply in threads with `thread=<id>`.
   A thread with replies you have not read opens at the first of them,
-  under a **new** line.
+  under a **new** line. With the thread open but another tab of the panel
+  in front (an artifact you are reading, tasks, activity), a new reply, an
+  edit or a task change in it puts a dot on the Thread tab instead of
+  switching to it; the thread is redrawn when you click the tab.
 - **The message menu.** Right-click any message (in a channel, a DM or a
   thread), or click its ⋯ (on hover beside "make a task"; always shown on
   a touch screen): Copy link to message; Copy link to thread, when it is in
@@ -200,9 +213,14 @@ untick that and pick some.
   and shows a check.
 - **What is surfaced.** Deliverables, questions, blockers and reviews are
   marked; acks, fyi and status notes are collapsed into one line ("3 quiet
-  updates") unless you tick *quiet updates*. Supervisor plumbing is left out
-  of the stream; its notices to you (escalations, budget halts, allowance
-  warnings) are under **notices**.
+  updates") unless you tick *quiet updates*. Next to it, *only @me* shows
+  only the posts whose thread mentions you: the post itself or any reply
+  to it, an agent's direct message to you included. A line at the top says
+  how many other posts are hidden; click it to show all again. Opening a
+  link to a message the filter hides turns it off. Neither box is saved;
+  each stays as you set it while you move between views. Supervisor
+  plumbing is left out of the stream; its notices to you (escalations,
+  budget halts, allowance warnings) are under **notices**.
 - **How busy each agent is** shows under its name in the Agents list: a
   bar for the last hour, then the share of the last hour and day it spent
   in turns, and how many waking messages wait for it. Hover for its
@@ -226,6 +244,9 @@ untick that and pick some.
   and images.
 - **Times** are shown in full, as day, date, time and zone, in your time
   zone and 12- or 24-hour clock (⚙ Preferences, kept in this browser).
+- **Colors.** ⚙ Preferences has **Colors**: Match the system (the
+  default), Light or Dark. It is kept in this browser like the other
+  preferences, so a phone and a laptop can differ.
 - **Pictures and files.** Paste or drop a picture into the message box, or
   use 📎. The file is kept in the team's `attachments/` folder and the
   message carries its path, so agents can open it; pictures are shown in the
@@ -336,11 +357,28 @@ untick that and pick some.
 - **Channels** can be archived (read-only, out of the agents' lists) or
   deleted (also hidden here; the messages stay in the team's record), and
   restored from *Archived* in the sidebar.
+- **Channel groups.** File a channel under a group with the **Group**
+  field in **Channel…** or **New channel** (it suggests the groups you
+  already have), or right-click it in the sidebar → **Group…**. Ungrouped
+  open channels are listed first; each group follows under its own
+  heading, in alphabetical order. Click a heading to fold or unfold it
+  (kept in this browser); a folded group still shows the channel you have
+  open, and its heading is bold while any channel in it is unread, with a
+  red **@** when one mentions you. Right-click a heading for **Fold** or
+  **Show**, **Rename group…** (renaming to another group's name merges
+  the two) and **Ungroup**. The group is stored with the channel in the
+  team's `channels.json`, so it is the same on every device; agents do not
+  see it. A name is at most 40 characters. Archived channels stay in
+  *Archived*, ungrouped. Only the operator can change groups.
 - **Names.** Agents show by their roster `alias` (`Ada` for `at-Ada`), and
-  `@` autocomplete inserts it. An agent's mention of you (`@user`, the name
+  `@` autocomplete inserts it. `#` and a letter completes channel names the
+  same way, in the message box and a thread reply: a name matches on its
+  start or on any part after a `-` or `_` (`#runs` finds `#sim-runs`),
+  open channels first, then archived; Tab or Enter takes the highlighted
+  one, Escape dismisses. An agent's mention of you (`@user`, the name
   you post as, or the roster `operator`'s name and handles, in any case) is
-  highlighted and flagged with a red `@` on the channel. Set the roster's
-  `operator` and agents know you as `@Matt`.
+  highlighted and flagged with a red `@` on the channel. Set your name in
+  Admin → Agents → **You** and agents know you as `@Matt`.
 - **Panes resize**: drag the edges of the sidebar and the drawer, and the
   divider inside the sidebar. A double-click resets one.
 - **Search** (⌘K / Ctrl+K) covers messages, tasks and the team's norms.

@@ -10,6 +10,17 @@ const Prefs = Object.assign({ tz: "", hour12: true, golinks: { go: "http://go/" 
   (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; } })());
 function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(Prefs)); } catch {} }
 
+// Colors: "light", "dark", or "" for whatever the system uses. The page's
+// stylesheet reads data-theme on <html>.
+const THEMES = [["", "Match the system"], ["light", "Light"], ["dark", "Dark"]];
+function applyTheme() {
+  const root = typeof document !== "undefined" && document.documentElement;
+  if (!root) return;
+  if (Prefs.theme === "light" || Prefs.theme === "dark") root.dataset.theme = Prefs.theme;
+  else delete root.dataset.theme;
+}
+applyTheme();
+
 // Go links: "x/name" in a message links to the address kept for "x" + name.
 // Earlier versions kept one address, for go/ only, as a string.
 const GO_PREFIX = /^[A-Za-z0-9][\w-]{0,31}$/;
@@ -250,6 +261,8 @@ function openPrefs(onSaved) {
       ${zones.map((z) => `<option ${z === Prefs.tz ? "selected" : ""}>${escHTML(z)}</option>`).join("")}</select>
     <label>Clock</label>
     <select name="hour12"><option value="1" ${Prefs.hour12 ? "selected" : ""}>12-hour (3:04 PM)</option><option value="0" ${Prefs.hour12 ? "" : "selected"}>24-hour (15:04)</option></select>
+    <label>Colors</label>
+    <select name="theme">${THEMES.map(([v, label]) => `<option value="${v}" ${(Prefs.theme || "") === v ? "selected" : ""}>${label}</option>`).join("")}</select>
     <label>Go links</label>
     <textarea name="golinks" rows="3" placeholder="go/ http://go/">${escHTML(goLinks().map(([p, u]) => `${p}/ ${u}`).join("\n"))}</textarea>
     <div class="hint">One per line: a prefix and an address. "go/name" in a message links to the address for go/ + name.</div>
@@ -263,6 +276,7 @@ function openPrefs(onSaved) {
   form.onsubmit = (e) => {
     e.preventDefault(); const fd = new FormData(form);
     Prefs.tz = fd.get("tz") || ""; Prefs.hour12 = fd.get("hour12") === "1";
+    Prefs.theme = fd.get("theme") || ""; applyTheme();
     const go = parseGoLinks(fd.get("golinks") || "");
     if (go.bad.length) {
       dlg.querySelector(".golinks-bad").textContent = `Not a prefix and an http(s) address: ${go.bad.join("; ")}`;
@@ -281,6 +295,6 @@ function renderNav(current, team, onPrefs) {
   const t = team ? `?team=${encodeURIComponent(team)}` : "";
   el.innerHTML = PAGES.map(([key, label, path]) =>
     `<a class="nav-link${key === current ? " active" : ""}" href="${path}${t}">${label}</a>`).join("")
-    + `<button class="icon top-icon nav-prefs" title="Preferences: time zone, clock, go links">⚙</button>`;
+    + `<button class="icon top-icon nav-prefs" title="Preferences: time zone, clock, colors, go links">⚙</button>`;
   el.querySelector(".nav-prefs").onclick = () => openPrefs(onPrefs);
 }

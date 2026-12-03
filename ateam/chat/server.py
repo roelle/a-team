@@ -196,7 +196,7 @@ class App:
         handles = self.my_handles(rec)
         news = self.news(rec, handles)
         return {"team": team, "author": self.author, "member": bool(self.person),
-                "operator": rec.operator(),
+                "operator": rec.operator(), "operator_author": self.owner,
                 "mentions_of_user": news["mentions"], "latest": news["latest"],
                 "thread_latest": news["threads"],
                 "my_handles": sorted(handles),
@@ -447,7 +447,9 @@ class App:
         if action == "topic":
             actions.set_topic(t.dir, body["name"], body.get("topic") or "")
             return {"ok": True}
-        fn = {"archive": actions.archive_channel, "delete": actions.delete_channel,
+        if action == "group":
+            return {"group": actions.set_channel_group(t.dir, body["name"], body.get("group") or "")}
+        fn ={"archive": actions.archive_channel, "delete": actions.delete_channel,
               "restore": actions.restore_channel}.get(action)
         if fn:
             return fn(t.dir, body["name"])
@@ -531,7 +533,14 @@ class App:
                 "memory_model": roster.get("memory_model"),
                 "avatars": actions.avatars(t.dir),
                 "norms": actions.norms(t.dir),
-                "quiet_mail": rec.quiet_mail() if hasattr(rec, "quiet_mail") else None}
+                "quiet_mail": rec.quiet_mail() if hasattr(rec, "quiet_mail") else None,
+                "operator": roster_lib.operator(roster), "operator_author": self.owner}
+
+    def operator(self, team: str, body: dict) -> dict:
+        """Who the team works for: the name shown on what you post, and
+        the handles agents may @ you by."""
+        return actions.set_operator(self.team(team).dir, body.get("name") or "",
+                                    body.get("handles") or [])
 
     def agent(self, team: str, body: dict) -> dict:
         t = self.team(team)
@@ -899,7 +908,7 @@ class Handler(BaseHTTPRequestHandler):
                      "/api/update": self.app.update, "/api/attach": self.app.attach,
                      "/api/avatar": self.app.avatar, "/api/bookmarks": self.app.bookmarks,
                      "/api/clear_waiting": self.app.clear_waiting,
-                     "/api/message": self.app.message}
+                     "/api/message": self.app.message, "/api/operator": self.app.operator}
             if path == "/api/new_team":
                 return self._json(self.app.new_team(body))
             fn = route.get(path)

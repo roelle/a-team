@@ -311,6 +311,15 @@ def set_topic(team_dir, name: str, topic: str) -> None:
         raise OperatorError(str(e)) from None
 
 
+def set_channel_group(team_dir, name: str, group: str) -> str:
+    """The sidebar group a channel is filed under; "" for none."""
+    _guard()
+    try:
+        return channels_lib.set_group(team_dir, name, group)
+    except channels_lib.ChannelError as e:
+        raise OperatorError(str(e)) from None
+
+
 def archive_channel(team_dir, name: str) -> dict:
     """Read-only and out of every agent's list; restore_channel undoes it."""
     _guard()
@@ -589,6 +598,32 @@ def update_agent(team_dir, name: str, **fields) -> dict:
         raise OperatorError(str(e)) from None
     roster_lib.save(path, doc)
     return entry
+
+
+def set_operator(team_dir, name: str, handles=()) -> dict:
+    """The roster's operator: the name the app shows on what you post and
+    agents are told is yours, and the handles they may @ you by. An empty
+    name and no handles removes it."""
+    _guard()
+    from . import roster as roster_lib
+    name = " ".join(str(name or "").split())
+    items = handles.split(",") if isinstance(handles, str) else list(handles or [])
+    handles = [str(h).strip().lstrip("@") for h in items if str(h).strip()]
+    if len(name) > 60:
+        raise OperatorError("a name is at most 60 characters")
+    path = _roster_path(team_dir)
+    doc = roster_lib.load(path)
+    if name or handles:
+        doc["operator"] = {**(doc.get("operator") if isinstance(doc.get("operator"), dict) else {}),
+                           "name": name, "handles": handles}
+    else:
+        doc.pop("operator", None)
+    try:
+        roster_lib.normalize(doc, source=str(path))
+    except roster_lib.RosterError as e:
+        raise OperatorError(str(e)) from None
+    roster_lib.save(path, doc)
+    return roster_lib.operator(doc)
 
 
 def remove_agent(team_dir, name: str) -> dict:

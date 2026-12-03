@@ -5,11 +5,16 @@
   --code: #f1f2f4; --mention: #fff3c4; --mention-fg: #6b4e00;
   --radius: 8px; font-synthesis: none;
 }
+/* Dark follows the system unless Preferences picks one (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #15171b; --panel: #1b1e23; --side: #111317; --side-hover: #1d2026; --fg: #e7e9ec;
     --dim: #9aa2ad; --line: #2a2e35; --code: #23272e; --mention: #3a3214; --mention-fg: #f3d27a;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #15171b; --panel: #1b1e23; --side: #111317; --side-hover: #1d2026; --fg: #e7e9ec;
+  --dim: #9aa2ad; --line: #2a2e35; --code: #23272e; --mention: #3a3214; --mention-fg: #f3d27a;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -208,6 +213,13 @@ body.dragging.col { cursor: col-resize; } body.dragging.row { cursor: row-resize
 .disclose { background: none; border: 0; color: var(--side-dim); font: inherit; text-transform: uppercase; letter-spacing: .5px; padding: 0; }
 .nav.archived li { color: var(--side-dim); }
 .nav.archived li.deleted { text-decoration: line-through; }
+
+/* channel groups: a heading that folds, its channels under it */
+.nav li.group-head { padding-top: 6px; color: var(--side-dim); font-size: 12px; letter-spacing: .3px; gap: 6px; user-select: none; }
+.nav li.group-head.unread { color: #fff; font-weight: 700; }
+.nav li.group-head .fold { width: 10px; font-size: 10px; }
+.nav li.in-group { padding-left: 30px; }
+.tab.has-new::after { content: "•"; color: var(--accent); margin-left: 4px; font-weight: 700; }
 .banner { padding: 8px 18px; background: var(--code); color: var(--dim); border-bottom: 1px solid var(--line); font-size: 13px; display: flex; gap: 10px; align-items: center; }
 .btn.danger { background: var(--bad); }
 .modal-actions .left-actions { margin-right: auto; display: flex; gap: 8px; }

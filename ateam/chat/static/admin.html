@@ -38,8 +38,14 @@
     </table>
     <h3>Channel mail</h3>
     <div id="quiet" class="sub"></div>
-    <h3>Your picture</h3>
-    <div class="row-form"><span id="me-pic"></span><span class="sub">Shown beside what you post.</span></div>
+    <h3>You</h3>
+    <div class="row-form"><span id="me-pic"></span><span class="sub">Your picture, shown beside what you post.</span></div>
+    <form id="me-form" class="row-form">
+      <input name="name" placeholder="your name, e.g. Matt" title="Shown on what you post, and the name agents are told is yours">
+      <input name="handles" placeholder="other handles agents may @ you by, comma-separated" class="wide">
+      <button class="btn">Save</button>
+    </form>
+    <div id="me-note" class="sub"></div>
     <input type="file" id="pic-file" accept="image/*" class="hidden">
     <h3>Add an agent</h3>
     <form id="add-agent" class="row-form">

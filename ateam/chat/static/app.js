@@ -199,6 +199,7 @@ async function showMessage(id) {
   }
   const find = () => $(`#messages .msg[data-id="${CSS.escape(id)}"]`);
   if (!find() && QUIET.has(m.kind) && !$("#show-quiet").checked) { $("#show-quiet").checked = true; renderMessages(); }
+  if (!find() && $("#only-me").checked) { $("#only-me").checked = false; renderMessages(); }
   if (find()) return flash(find());
   toast("That message is further back than this view shows; it is open in the side panel.");
   openThread(id).catch(() => {});
@@ -213,7 +214,13 @@ function avatarHTML(who, key) {
 function sender(m) {
   if (m.from !== "user") return nameOf(m.from);
   const op = S.state?.operator?.name;
-  return op && (!m.author || m.author.toLowerCase() === op.toLowerCase()) ? op : (m.author || nameOf("user"));
+  return op && (!m.author || byOperator(m.author)) ? op : (m.author || nameOf("user"));
+}
+// The operator's posts carry the login a-team was started under, or a name
+// given with --author: theirs when it is that login, their name or a handle.
+function byOperator(author) {
+  const a = String(author).toLowerCase(); const op = S.state?.operator || {};
+  return [op.name, ...(op.handles || []), S.state?.operator_author].some((h) => h && String(h).toLowerCase() === a);
 }
 // Recorded as a mention of you when it was posted, or an @ of one of your
 // handles in it: what was recorded depends on the code the agent posted with.
@@ -279,7 +286,7 @@ function applyEdit(e) {
     return e.deleted ? { ...m, content: "", deleted: e.ts, edited: e.ts } : { ...m, content: e.content, edited: e.ts };
   };
   if (S.messages.some((m) => m.id === e.id)) { S.messages = S.messages.map(fix); indexMsgs(S.messages); renderMessages(); }
-  if (S.thread) openThread(S.thread);
+  redrawThread(S.thread);
 }
 function startEdit(btn) {
   const row = btn.closest(".msg"); const id = btn.dataset.edit;
@@ -363,7 +370,7 @@ async function loadTeams() {
 
 async function openTeam() {
   save("agychat.team", S.team);
-  renderNav("chat", S.team, () => { renderMessages(); renderAgents(); renderViewTasks(); if (S.thread) openThread(S.thread); });
+  renderNav("chat", S.team, () => { renderMessages(); renderAgents(); renderViewTasks(); redrawThread(S.thread); });
   await refreshState();
   const v = linkedView() || load(`agychat.view.${S.team}`, null);
   const chans = Object.keys(S.state.channels || {});
@@ -452,12 +459,13 @@ async function refreshState() {
   // Mentions of you since you last looked, not only the ones that arrive live.
   for (const [k, ts] of Object.entries(S.state.mentions_of_user || {}))
     if (ts > (S.seen[`${S.team}|${k}`] || "") && !(S.view && viewKey(S.view) === k)) S.atMe[k] = true;
-  $("#me").textContent = `posting as ${S.state.author}`;
+  $("#me").textContent = `posting as ${S.state.member ? S.state.author : nameOf("user")}`;
+  $("#me").title = S.state.member ? "" : `recorded as ${S.state.author}; your name is set in Admin → Agents → You`;
   document.querySelector('.nav-link[href^="/admin"]')?.classList.toggle("hidden", !!S.state.member);
   $("#new-channel")?.classList.toggle("hidden", !!S.state.member);
   renderSidebar(); renderAgents(); renderTasks(); renderSupervisor();
   if (S.view) { renderViewTasks(); renderBookmarks(); }
-  if (tasksMoved && S.view && S.messagesFor === viewKey(S.view)) { renderMessages(); if (S.thread) openThread(S.thread).catch(() => {}); }
+  if (tasksMoved && S.view && S.messagesFor === viewKey(S.view)) { renderMessages(); redrawThread(S.thread); }
 }
 
 function renderSupervisor() {
@@ -492,9 +500,10 @@ function threadUnread(k) {
   const base = S.seen[`${S.team}|${k}`] || "";
   return Object.entries(S.threadLatest?.[k] || {}).some(([root, ts]) => ts > (S.tseen[tKey(root)] ?? base));
 }
+const isUnread = (k) => (S.latest[k] || "") > (S.seen[`${S.team}|${k}`] || "") || threadUnread(k) || !!S.marked[`${S.team}|${k}`];
 function navItem(v, label, extra = "", opts) {
   const k = viewKey(v); const active = S.view && viewKey(S.view) === k;
-  const unread = ((S.latest[k] || "") > (S.seen[`${S.team}|${k}`] || "") || threadUnread(k) || S.marked[`${S.team}|${k}`]) && !active;
+  const unread = isUnread(k) && !active;
   const mentioned = S.atMe[k] && !active;
   const at = mentioned ? `<span class="at" title="${v.type === "dm" ? "a message to you" : "mentions you"}">@</span>` : "";
   return `<li class="${active ? "active" : ""} ${unread ? "unread" : ""} ${mentioned ? "mentioned" : ""} ${opts?.cls || ""}" data-view='${esc(JSON.stringify(v))}'>${label}${at}${extra}</li>`;
@@ -568,14 +577,72 @@ async function clearWaiting(id) {
   } catch (err) { toast(err.message, true); }
 }
 
+// Open channels: those in no group first, then each group under a heading
+// that folds. A folded group still shows the channel you are in, and its
+// heading is bold, with an @, while anything in it is.
+const foldKey = (g) => `${S.team}|${g}`;
+function channelsHTML(open) {
+  const groups = new Map([["", []]]);
+  for (const [n, c] of open) { const g = c.group || ""; if (!groups.has(g)) groups.set(g, []); groups.get(g).push([n, c]); }
+  const item = ([n, c], cls) => navItem({ type: "channel", id: n }, `# ${esc(n)}`, `<span class="count">${(c.members || []).length}</span>`, { cls });
+  const folded = load("agychat.folded", {});
+  const named = [...groups.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  return groups.get("").map((r) => item(r, "")).join("") + named.map((g) => {
+    const rows = groups.get(g); const fold = !!folded[foldKey(g)];
+    const here = (n) => S.view?.type === "channel" && S.view.id === n;
+    const keys = rows.filter(([n]) => !here(n)).map(([n]) => `c:${n}`);
+    const unread = fold && keys.some(isUnread); const at = fold && keys.some((k) => S.atMe[k]);
+    return `<li class="group-head ${unread ? "unread" : ""}" data-group="${esc(g)}" title="${fold ? "Show" : "Fold"} ${esc(g)}; right-click to rename">`
+      + `<span class="fold">${fold ? "▸" : "▾"}</span>${esc(g)}${at ? `<span class="at" title="mentions you">@</span>` : ""}<span class="count">${rows.length}</span></li>`
+      + rows.filter(([n]) => !fold || here(n)).map((r) => item(r, "in-group")).join("");
+  }).join("");
+}
+function toggleGroup(g) {
+  const folded = load("agychat.folded", {});
+  if (folded[foldKey(g)]) delete folded[foldKey(g)]; else folded[foldKey(g)] = true;
+  save("agychat.folded", folded); renderSidebar();
+}
+const channelGroups = () => [...new Set(Object.values(S.state.channels || {}).map((c) => c.group).filter(Boolean))].sort();
+const groupList = () => `<datalist id="channel-groups">${channelGroups().map((g) => `<option value="${esc(g)}">`).join("")}</datalist>`;
+async function setGroup(name, group) {
+  await api("/api/channel", { action: "group", name, group: group || "" });
+}
+function groupModal(name) {
+  const c = S.state.channels[name] || {};
+  modal(`<h3>#${esc(name)}: group</h3><label>Group</label>
+    <input type="text" name="group" value="${esc(c.group || "")}" list="channel-groups" placeholder="none" maxlength="40">${groupList()}
+    <div class="hint">Channels in a group are listed under its heading, which folds. Empty takes it out of its group.</div>`,
+    async (fd) => { await setGroup(name, String(fd.get("group") || "").trim()); await refreshState(); });
+}
+// Renaming a group is moving each of its channels; to an existing group's
+// name, it merges into that one.
+function groupMenu(g, x, y) {
+  const names = Object.entries(S.state.channels || {}).filter(([, c]) => c.group === g).map(([n]) => n);
+  const fold = !!load("agychat.folded", {})[foldKey(g)];
+  showMenu([
+    { label: fold ? "Show" : "Fold", act: () => toggleGroup(g) },
+    !S.state.member && { label: "Rename group…", act: () => modal(`<h3>Rename ${esc(g)}</h3><label>Name</label>
+        <input type="text" name="group" value="${esc(g)}" list="channel-groups" maxlength="40" required>${groupList()}
+        <div class="hint">${names.length} channel(s) move. An existing group's name merges them into it.</div>`,
+      async (fd) => {
+        const to = String(fd.get("group") || "").trim(); if (!to || to === g) return;
+        for (const n of names) await setGroup(n, to);
+        const folded = load("agychat.folded", {});
+        if (folded[foldKey(g)]) { delete folded[foldKey(g)]; folded[foldKey(to)] = true; save("agychat.folded", folded); }
+        await refreshState();
+      }) },
+    !S.state.member && { label: "Ungroup", hint: `${names.length} channel(s)`, act: async () => {
+      try { for (const n of names) await setGroup(n, ""); await refreshState(); } catch (err) { toast(err.message, true); } } },
+  ], x, y);
+}
+
 function renderSidebar() {
   const st = S.state;
   renderNeeds();
   const chans = Object.entries(st.channels || {}).sort();
   const open = chans.filter(([, c]) => !c.archived);
   const shut = chans.filter(([, c]) => c.archived);
-  $("#channels").innerHTML = open.map(([n, c]) =>
-    navItem({ type: "channel", id: n }, `# ${esc(n)}`, `<span class="count">${(c.members || []).length}</span>`)).join("");
+  $("#channels").innerHTML = channelsHTML(open);
   $("#archived-head").classList.toggle("hidden", !shut.length);
   $("#archived-count").textContent = shut.length ? `(${shut.length})` : "";
   const showShut = load("agychat.showArchived", false);
@@ -840,15 +907,26 @@ function markSeen() {
   if (last) { S.seen[`${S.team}|${k}`] = last.ts; S.latest[k] = S.latest[k] > last.ts ? S.latest[k] : last.ts; save("agychat.seen", S.seen); }
 }
 
+function threadsForMe() {
+  const out = new Set();
+  for (const m of S.messages) if (forMe(m)) { out.add(m.id); if (m.thread) out.add(m.thread); }
+  return out;
+}
 function renderMessages() {
   const box = $("#messages");
   const showQuiet = $("#show-quiet").checked;
   const roots = S.messages.filter((m) => !m.thread || !S.messages.some((r) => r.id === m.thread));
   if (!roots.length) { box.innerHTML = `<div class="empty">Nothing here yet.</div>`; return; }
   computeFresh();
+  // "only @me": the posts whose thread -- the post or a reply to it --
+  // mentions you, or is an agent's message to you.
+  const onlyMe = $("#only-me").checked ? threadsForMe() : null;
   const html = []; let hidden = 0; let divided = false;
+  const others = onlyMe ? roots.filter((m) => !onlyMe.has(m.id)).length : 0;
+  if (others) html.push(`<div class="collapsed-quiet" data-show-all="1">Only what mentions you: ${others} other post${others > 1 ? "s" : ""} hidden. Show all</div>`);
   const flush = () => { if (hidden) { html.push(`<div class="collapsed-quiet" data-unhide="1">${hidden} quiet update${hidden > 1 ? "s" : ""} (ack, fyi, status) hidden</div>`); hidden = 0; } };
   for (const m of roots) {
+    if (onlyMe && !onlyMe.has(m.id)) continue;
     if (!showQuiet && QUIET.has(m.kind)) { hidden++; continue; }
     flush();
     if (!divided && S.base && m.from !== "user" && m.ts > S.base) { html.push(`<div class="new-divider"><span>new</span></div>`); divided = true; }
@@ -869,6 +947,22 @@ function openDrawer(tab) {
   for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const t of ["tasks", "thread", "artifact", "activity"]) $(`#drawer-${t}`).classList.toggle("hidden", tab !== t);
   if (tab === "tasks") renderPanelTasks();
+  if (tab === "thread") {
+    $('.tab[data-tab="thread"]').classList.remove("has-new");
+    if (S.threadStale && S.threadStale === S.thread) { S.threadStale = null; openThread(S.thread).catch(() => {}); }
+  }
+}
+
+// The open thread, drawn again because something in it changed: a reply, an
+// edit, a task made from it. With another tab of the panel in front -- an
+// artifact being read -- it stays in front: the Thread tab is marked, and
+// the thread is drawn when it is shown.
+const threadShown = () => !$("#drawer").classList.contains("hidden") && !$("#drawer-thread").classList.contains("hidden");
+function redrawThread(id) {
+  if (!id) return;
+  if (threadShown()) return openThread(id).catch(() => {});
+  S.threadStale = id;
+  $('.tab[data-tab="thread"]').classList.add("has-new");
 }
 
 // A reply arriving re-renders the thread's messages only: the reply box, and
@@ -1138,6 +1232,19 @@ function mentionSuggest() {
     box.innerHTML = hits.map(([n, e], i) => `<div class="item ${i ? "" : "sel"}" data-emoji="${e}" data-name=":${n}">${e} <span class="k">:${n}:</span></div>`).join("");
     return box.classList.remove("hidden");
   }
+  // "#bil" offers #billing: a channel matches on its start or on any part
+  // after a - or _. Open channels first, then archived ones.
+  const ch = before.match(/(?:^|[\s(])#([a-z0-9][a-z0-9_-]*)$/i);
+  if (ch) {
+    const cq = ch[1].toLowerCase();
+    const hits = Object.entries(S.state.channels || {}).filter(([n, c]) => !c.deleted
+        && n.split(/(?=[-_])/).map((_, i, ps) => ps.slice(i).join("").replace(/^[-_]/, "")).some((p) => p.startsWith(cq)))
+      .sort(([a, x], [b, y]) => !!x.archived - !!y.archived || !a.startsWith(cq) - !b.startsWith(cq) || a.localeCompare(b)).slice(0, 8);
+    if (!hits.length) return box.classList.add("hidden");
+    box.innerHTML = hits.map(([n, c], i) => `<div class="item ${i ? "" : "sel"}" data-chan="${esc(n)}">#${esc(n)}
+      <span class="k">${esc([c.archived ? "archived" : "", c.group, c.topic].filter(Boolean).join(" · "))}</span></div>`).join("");
+    return box.classList.remove("hidden");
+  }
   const m = before.match(/(?:^|\s)@([\w-]*)$/);
   if (!m) return box.classList.add("hidden");
   // "@Ada" offers at-Ada: a name matches on its start or on any part after a
@@ -1154,6 +1261,12 @@ function mentionSuggest() {
   box.innerHTML = opts.map((o, i) => `<div class="item ${i ? "" : "sel"}" data-name="${esc(o.handle)}">@${esc(o.handle)}
     <span class="k">${esc(o.hint)}</span></div>`).join("");
   box.classList.remove("hidden");
+}
+function channelPick(name) {
+  const ta = TA(); const pos = ta.selectionStart;
+  const before = ta.value.slice(0, pos).replace(/#([a-z0-9_-]*)$/i, `#${name} `);
+  ta.value = before + ta.value.slice(pos); ta.selectionStart = ta.selectionEnd = before.length;
+  $("#mention-box").classList.add("hidden"); ta.focus();
 }
 function mentionPick(name, emoji) {
   const ta = TA(); const pos = ta.selectionStart;
@@ -1172,6 +1285,7 @@ function mentionKey(e) {
   if (e.key === "Enter" || e.key === "Tab") {
     e.preventDefault(); const it = items[i]; if (!it) return;
     if (it.dataset.cmd || it.dataset.ref) return slashPick(it);
+    if (it.dataset.chan) return channelPick(it.dataset.chan);
     if (it.dataset.name) return mentionPick(it.dataset.name, it.dataset.emoji);
     return;
   }
@@ -1181,6 +1295,7 @@ function mentionKey(e) {
 $("#mention-box").addEventListener("mousedown", (e) => {
   const it = e.target.closest(".item"); if (!it) return; e.preventDefault();
   if (it.dataset.cmd || it.dataset.ref) return slashPick(it);
+  if (it.dataset.chan) return channelPick(it.dataset.chan);
   if (it.dataset.name) mentionPick(it.dataset.name, it.dataset.emoji);
 });
 
@@ -1216,7 +1331,7 @@ function listen() {
       // loading, S.messages is still the last one's, where a reply would
       // have no thread to sit under and showed as a post of its own.
       if (S.view && k === viewKey(S.view) && S.messagesFor === k) { S.messages.push(item); markSeen(); renderMessages(); }
-      if (S.thread && (item.thread === S.thread || item.id === S.thread)) openThread(S.thread);
+      if (S.thread && (item.thread === S.thread || item.id === S.thread)) redrawThread(S.thread);
       renderSidebar();
       if (item.from !== "user" && item.from !== "supervisor" && (item.to === "user" || mentionsMe(item))) document.title = `• a-team`;
       // What is waiting on you changes with a question asked and with your
@@ -1252,6 +1367,8 @@ document.addEventListener("click", async (e) => {
   if (mn) { const m = S.msgIndex.get(mn.dataset.menu); const r = mn.getBoundingClientRect(); return m && msgMenu(m, r.left, r.bottom, !!mn.closest("#drawer")); }
   const clear = e.target.closest("[data-clear], [data-clear-notices]");
   if (clear) return clearWaiting(clear.dataset.clear);
+  const gh = e.target.closest(".group-head[data-group]");
+  if (gh) return toggleGroup(gh.dataset.group);
   const nav = e.target.closest("[data-view]");
   if (nav) {
     e.preventDefault(); await openView(JSON.parse(nav.dataset.view));
@@ -1277,6 +1394,7 @@ document.addEventListener("click", async (e) => {
   const f = e.target.closest("[data-path]");
   if (f) return openArtifact(f.dataset.path);
   if (e.target.closest("[data-unhide]")) { $("#show-quiet").checked = true; return renderMessages(); }
+  if (e.target.closest("[data-show-all]")) { $("#only-me").checked = false; return renderMessages(); }
   const model = e.target.closest(".model[data-agent]");
   if (model) return modelModal(model.dataset.agent);
   const ag = e.target.closest("#agents li[data-agent]");
@@ -1334,11 +1452,13 @@ document.addEventListener("drop", (e) => {
 function closeDrawer() {
   $("#drawer").classList.add("hidden"); $("#drawer-split").classList.add("hidden");
   if (S.thread && S.view) remember(hashFor(S.view));
-  S.thread = null;
+  S.thread = null; S.threadStale = null;
+  $('.tab[data-tab="thread"]').classList.remove("has-new");
 }
 $("#drawer-close").onclick = closeDrawer;
 $("#team").onchange = (e) => { S.team = e.target.value; openTeam(); };
 $("#show-quiet").onchange = renderMessages;
+$("#only-me").onchange = renderMessages;
 $("#show-done").onchange = renderTasks;
 $("#archived-toggle").onclick = () => { save("agychat.showArchived", !load("agychat.showArchived", false)); renderSidebar(); };
 $("#sup-start").onclick = async () => { try { const r = await api("/api/supervisor", { action: "start" }); toast(r.started ? `supervisor started (pid ${r.pid})` : r.reason); setTimeout(refreshState, 1500); } catch (e) { toast(e.message, true); } };
@@ -1376,10 +1496,14 @@ function wireChecks(form) {
 }
 
 $("#new-channel").onclick = () => modal(`<h3>New channel</h3><label>Name</label><input type="text" name="name" placeholder="billing" required>
-  <label>Topic</label><input type="text" name="topic" placeholder="optional"><label>Agents in it</label>${agentChecks([], true)}`,
-  async (fd) => { await api("/api/channel", { action: "create", name: fd.get("name"), topic: fd.get("topic"),
+  <label>Topic</label><input type="text" name="topic" placeholder="optional">
+  <label>Group</label><input type="text" name="group" list="channel-groups" placeholder="none" maxlength="40">${groupList()}
+  <label>Agents in it</label>${agentChecks([], true)}`,
+  async (fd) => { const made = await api("/api/channel", { action: "create", name: fd.get("name"), topic: fd.get("topic"),
                                               everyone: !!fd.get("everyone"), members: fd.getAll("m") });
-    await refreshState(); openView({ type: "channel", id: String(fd.get("name")).toLowerCase() }); });
+    const name = String(fd.get("name")).trim().replace(/^#/, "").toLowerCase();
+    if (String(fd.get("group") || "").trim()) await setGroup(name, String(fd.get("group")).trim()).catch((err) => toast(err.message, true));
+    await refreshState(); openView({ type: "channel", id: name }); });
 
 $("#edit-members").onclick = () => {
   const name = S.view.id; const c = S.state.channels[name] || {}; const before = c.members || [];
@@ -1388,6 +1512,7 @@ $("#edit-members").onclick = () => {
     : `<button type="button" class="btn ghost" data-chan-act="archive">Archive</button>
        <button type="button" class="btn danger" data-chan-act="delete">Delete…</button>`;
   modal(`<h3>#${esc(name)}</h3><label>Topic</label><input type="text" name="topic" value="${esc(c.topic || "")}">
+    <label>Group <span class="hint">(where it sits in the sidebar)</span></label><input type="text" name="group" value="${esc(c.group || "")}" list="channel-groups" placeholder="none" maxlength="40">${groupList()}
     <label>Agents in it</label>${agentChecks(before, !!c.everyone)}
     <label>Woken by every post, no @mention needed</label>
     <div class="checks">${S.state.agents.map((a) =>
@@ -1398,6 +1523,7 @@ $("#edit-members").onclick = () => {
     async (fd) => {
       const after = fd.getAll("m");
       if (fd.get("topic") !== (c.topic || "")) await api("/api/channel", { action: "topic", name, topic: fd.get("topic") });
+      if (String(fd.get("group") || "").trim() !== (c.group || "")) await setGroup(name, String(fd.get("group") || "").trim());
       if (fd.get("everyone")) { if (!c.everyone) await api("/api/channel", { action: "members", name, everyone: true }); }
       else await api("/api/channel", { action: "members", name, everyone: false,
                                        add: after.filter((x) => !before.includes(x)), remove: before.filter((x) => !after.includes(x)) });
@@ -1496,6 +1622,8 @@ function viewMenu(v, x, y) {
         renderSidebar(); } },
     { label: "Mark read", act: () => markViewRead(k) },
     { label: "Copy link", act: () => copied(appURL(hashFor(v)), "Link") },
+    v.type === "channel" && !S.state.member && !S.state.channels?.[v.id]?.archived
+      && { label: "Group…", hint: S.state.channels[v.id]?.group || "", act: () => groupModal(v.id) },
   ], x, y);
 }
 document.addEventListener("contextmenu", (e) => {
@@ -1507,6 +1635,8 @@ document.addEventListener("contextmenu", (e) => {
     const m = S.msgIndex.get(row.dataset.id); if (!m) return;
     e.preventDefault(); return msgMenu(m, e.clientX, e.clientY, !!row.closest("#drawer"));
   }
+  const gh = e.target.closest(".group-head[data-group]");
+  if (gh) { e.preventDefault(); return groupMenu(gh.dataset.group, e.clientX, e.clientY); }
   const li = e.target.closest(".left li[data-view]");
   if (li && !li.closest("#needs")) { e.preventDefault(); viewMenu(JSON.parse(li.dataset.view), e.clientX, e.clientY); }
 });

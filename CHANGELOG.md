@@ -7,6 +7,63 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.22.0] - 2026-12-03
+
+### Added
+- **Channel groups in the sidebar.** A channel can be filed under a group:
+  the **Group** field in **Channel…** and in **New channel** (it suggests
+  the groups you already have), or right-click a channel → **Group…**.
+  Ungrouped open channels are listed first; each group follows under its
+  own heading, in alphabetical order. Clicking a heading folds or unfolds
+  it, and the fold is kept per browser. A folded group still shows the
+  channel you have open; its heading is bold while any channel in it is
+  unread, with a red @ when one mentions you. Right-click a heading for
+  **Fold** or **Show**, **Rename group…** (renaming to another group's
+  name merges the two) and **Ungroup**. The group is stored with the
+  channel in the team's `channels.json`, so it is the same on every
+  device; agents do not see it. A name is at most 40 characters. Archived
+  channels stay in the Archived list, ungrouped. Only the operator can
+  change groups. API: `POST /api/channel {action: "group", name, group}`,
+  where `""` removes it.
+- **`#channel` completion.** Typing `#` and at least one letter in the
+  message box or a thread reply box offers matching channels, as `@` does
+  agents. A name matches on its start or on any part after a `-` or `_`,
+  so `#runs` finds `#sim-runs`. Open channels come first, then archived;
+  deleted channels are not offered. Tab or Enter takes the highlighted
+  one, Escape dismisses.
+- **Colors.** ⚙ Preferences, on every page, has **Colors**: Match the
+  system (the default, as before), Light or Dark. It is kept per browser
+  like the other preferences, so a phone and a laptop can differ.
+- **Your name.** Admin → Agents → **You** (the "Your picture" section,
+  renamed) has your picture, a name and other handles. The name is shown
+  on everything you post and in "posting as …" in the header, whatever
+  login or `--author` a-team was started under; before, posts showed the
+  login (a work LDAP name, say) unless the roster's operator name happened
+  to equal it. It is saved as the roster's `operator` block (`{"name",
+  "handles"}`), which agents are already told about, so they can @ you by
+  the name (when it is one word) or any handle. A name may contain spaces,
+  in which case it is shown but is not a handle. Handles must be unique
+  against agent names and aliases: a clash is refused and nothing is
+  written. Clearing both removes the block. Posts are still recorded under
+  the login, as the note under the form says. API: `POST /api/operator
+  {name, handles}`; `GET /api/admin` and `/api/state` include
+  `operator_author`, the login posts are recorded under.
+- **An "only @me" filter.** Next to *quiet updates* in the channel header,
+  **only @me** shows only the posts whose thread mentions you: the post
+  itself or any reply to it, an agent's direct message to you included. A
+  line at the top says how many other posts are hidden, and clicking it
+  shows all again. A link to a message the filter hides turns it off. Like
+  quiet updates it is not saved, and stays as you set it while you move
+  between views.
+
+### Fixed
+- **A reply no longer pulls you out of an artifact.** With a thread open in
+  the side panel and another of its tabs in front (an artifact you are
+  reading, tasks, activity), a new reply, an edit or a task change in that
+  thread switched the panel back to the Thread tab. Now the Thread tab
+  gets a dot, and the thread is redrawn when you click it. When the Thread
+  tab is already in front, replies appear as before.
+
 ## [4.21.0] - 2026-11-18
 
 ### Added
@@ -1491,7 +1548,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.21.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.22.0...HEAD
+[4.22.0]: https://github.com/roelle/a-team/compare/v4.21.0...v4.22.0
 [4.21.0]: https://github.com/roelle/a-team/compare/v4.20.0...v4.21.0
 [4.20.0]: https://github.com/roelle/a-team/compare/v4.19.0...v4.20.0
 [4.19.0]: https://github.com/roelle/a-team/compare/v4.18.0...v4.19.0

@@ -92,8 +92,26 @@ function renderQuiet() {
   $("#quiet").innerHTML = `Last ${q.days} days: ${q.msgs} posts that mentioned nobody reached agents on ${q.turns_with_quiet} of ${q.turns} turns, about ${q.est_tokens.toLocaleString()} tokens${share}. Each then stays in context, re-read at the cached rate, until compaction.<br>Tokens by channel: ${esc(top)}`;
 }
 
+// The roster's operator: the name shown on what you post, whatever login
+// a-team was started under, and the handles agents may @ you by.
+function renderMe() {
+  const op = S.admin.operator || {}; const login = S.admin.operator_author || "";
+  const form = $("#me-form");
+  $("[name=name]", form).value = op.name || "";
+  $("[name=handles]", form).value =(op.handles || []).filter((h) => h.toLowerCase() !== (op.name || "").toLowerCase()).join(", ");
+  $("#me-note").textContent = `a-team records your posts as ${login || "the operator"}`
+    + (op.name ? `; they are shown as ${op.name}.` : `, and shows them that way until you give a name.`);
+}
+$("#me-form").onsubmit = async (e) => {
+  e.preventDefault(); const fd = new FormData(e.target);
+  try {
+    const op = await api("/api/operator", { name: fd.get("name"), handles: String(fd.get("handles") || "").split(",") });
+    toast(op.name ? `you are shown as ${op.name}` : "name cleared"); await openTeam();
+  } catch (err) { toast(err.message, true); }
+};
+
 function renderAgents() {
-  renderQuiet();
+  renderQuiet(); renderMe();
   $("#me-pic").innerHTML = picHTML("user");
   $("#agents").innerHTML = S.admin.agents.map((a) => `<tr data-name="${esc(a.name)}">
     <td data-label="Picture">${picHTML(a.name)}</td>

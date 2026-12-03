@@ -231,6 +231,24 @@ def delete(team_dir, name: str, by: str = "user") -> dict:
     return _edit(team_dir, do)
 
 
+def set_group(team_dir, name: str, group: str) -> str:
+    """File a channel under a group, for the people reading the sidebar;
+    "" takes it out of any. Agents do not see groups."""
+    group = " ".join(str(group or "").split())
+    if len(group) > 40:
+        raise ChannelError("a group name is at most 40 characters")
+
+    def do(chans):
+        if name not in chans:
+            raise ChannelError(f"no channel #{name}")
+        if group:
+            chans[name]["group"] = group
+        else:
+            chans[name].pop("group", None)
+        return group
+    return _edit(team_dir, do)
+
+
 def set_bookmarks(team_dir, name: str, bookmarks: list) -> list[dict]:
     """Replace a channel's bookmarks: [{title, url}], kept in channels.json."""
     from .tasks import _links
