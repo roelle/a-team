@@ -4,11 +4,12 @@ Everything about a team's contents goes through ateam.record and
 ateam.actions; this module only knows where teams live on disk and how to
 start the one process that drives them.
 """
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+from ateam.record import Record, is_team
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
 ARTIFACT_LIMIT = 400_000          # bytes shown inline; more is truncated
@@ -31,10 +32,7 @@ class Team:
         return self.dir.parent if self.dir.name == "team" else self.dir
 
     def roster(self) -> dict:
-        try:
-            return json.loads((self.dir / "roster.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {"agents": []}
+        return Record(self.dir).roster()
 
     def roots(self) -> list[Path]:
         """Where a clicked path may be read from: the team's own tree, the
@@ -112,19 +110,10 @@ class Team:
 
     def memories(self) -> dict[str, list[dict]]:
         """Each agent's saved memories, for the wiki view."""
-        out = {}
-        agents_dir = self.durable / "agents"
-        for a in self.roster().get("agents", []):
-            mem = agents_dir / a["name"] / "memory"
-            items = []
-            if mem.is_dir():
-                for f in sorted(mem.glob("*.md")):
-                    try:
-                        items.append({"name": f.stem, "content": f.read_text(encoding="utf-8")[:20000]})
-                    except OSError:
-                        continue
-            out[a["name"]] = items
-        return out
+        rec = Record(self.dir)
+        return {name: [{"name": m["name"], "content": m["content"][:20000]}
+                       for m in sorted(rec.memories(name), key=lambda m: m["name"])]
+                for name in rec.agents()}
 
     # --- the supervisor ------------------------------------------------------------
 
@@ -136,9 +125,9 @@ class Team:
         this team, unless one is already running. The runner and manager are
         the team's (its roster's "supervisor" block), else this app's
         environment's (ATEAM_RUNNER...): a-team resolves them."""
-        from ateam import actions, heartbeat
+        from ateam import actions
         actions.start(self.dir)
-        if heartbeat.running(self.dir):
+        if Record(self.dir).supervisor():
             return {"started": False, "reason": "a supervisor is already running"}
         env = dict(os.environ, ATEAM_TEAM_DIR=str(self.dir))
         env.pop("ATEAM_AGENT", None)
@@ -212,10 +201,10 @@ def discover(teams_root: Path | None, extra: list[Path]) -> dict[str, Team]:
     found: dict[str, Team] = {}
     if teams_root and Path(teams_root).expanduser().is_dir():
         for d in sorted(Path(teams_root).expanduser().iterdir()):
-            if (d / "team" / "roster.json").exists():
+            if is_team(d / "team"):
                 found[d.name] = Team(d / "team", d.name)
     for p in extra:
         t = Team(p)
-        if (t.dir / "roster.json").exists():
+        if is_team(t.dir):
             found[t.name] = t
     return found

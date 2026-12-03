@@ -111,6 +111,11 @@ def _json(path: Path, default):
         return default
 
 
+def is_team(team_dir) -> bool:
+    """Whether a directory holds a team (a roster), for finding teams on disk."""
+    return (Path(team_dir) / "roster.json").exists()
+
+
 def instant(ts) -> float | None:
     """Seconds since the epoch for a record's timestamp, whichever kind it
     is. Two are written: UTC ISO ("2026-10-27T19:01:18Z": tasks, model
@@ -255,6 +260,29 @@ class Record:
                           key=lambda t: t.get("updated_at") or "", reverse=True)
         except Exception:
             return []
+
+    def tasks_signature(self) -> tuple:
+        """Changes when the tasks, the roster or a non-tool-call event does:
+        for caching what is worked out from them (task_tree, task_usage)."""
+        key = [self.events_signature()]
+        for f in ("tasks.jsonl", "roster.json"):
+            try:
+                st = (self.team_dir / f).stat()
+                key.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                key.append(None)
+        return tuple(key)
+
+    def task_history(self, task_id: str) -> list[dict]:
+        """Every change to one task, oldest first."""
+        from . import tasks as tasks_lib
+        return [e for e in tasks_lib.read(self.team_dir) if e.get("id") == task_id]
+
+    def task_overlaps(self, task_id: str) -> list[dict]:
+        """Other open tasks that expect to write where this one does."""
+        from . import tasks as tasks_lib
+        state = tasks_lib.snapshot(self.team_dir)
+        return tasks_lib.overlaps(state, state[task_id]) if task_id in state else []
 
     def reviews(self) -> list[dict]:
         return _jsonl(self.team_dir / "reviews.jsonl")
@@ -477,6 +505,30 @@ class Record:
                 "ignored": [{k: e.get(k) for k in ("ts", "memory", "correction")}
                             for e in reversed(ignored[-10:])],
                 "checks": checks}
+
+    def memories(self, agent: str) -> list[dict]:
+        """One agent's memories as saved: [{name, description, content}],
+        with what the provenance header says split out as "when", "why"
+        and "body". Raises LookupError for an agent not on the roster."""
+        from . import memory as memory_lib
+        from . import memory_log
+        store = memory_log.open_store(self.team_dir, agent)
+        try:
+            out = []
+            for e in store.index():
+                content = store.read(e.name) or ""
+                when, why, body = memory_lib.extract_provenance(content)
+                out.append({"name": e.name, "description": e.description, "content": content,
+                            "when": when, "why": why or "", "body": body})
+            return out
+        finally:
+            store.close()
+
+    def memory_review_queued(self, agent: str) -> bool:
+        """Whether a review of this agent's memories is waiting to run."""
+        from . import distill_queue
+        return any(r.get("action") == "review" and r.get("agent") == agent
+                   for r in distill_queue.pending(self.team_dir))
 
     def memory_archive(self, agent: str) -> list[dict]:
         from . import memory_log
@@ -814,6 +866,15 @@ class Record:
                                   a.get("model"), a.get("effort"), team_dir=self.team_dir),
                               "quota": q}
         return out
+
+    def runtime_models(self) -> dict:
+        """{"runner", "models"}: the runner this team's supervisor would use
+        (its roster's "supervisor" block, else the environment) and the
+        models it can run, or None for "models" when it cannot say."""
+        from . import runner as runner_lib
+        cls = runner_lib.runner_class(team_dir=self.team_dir)
+        return {"runner": getattr(cls, "label", None),
+                "models": runner_lib.list_models(team_dir=self.team_dir)}
 
     # --- search ------------------------------------------------------------------------------
 

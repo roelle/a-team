@@ -7,6 +7,47 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.24.0] - 2026-12-03
+
+### Fixed
+- **Update & restart on a git checkout.** Admin → **Update & restart**
+  (and `python -m ateam.chat.update`) had its own copy of the update
+  planning code. It looked for the checkout one directory too deep (the
+  `ateam/` package, not the repository), so on a checkout of a-team the
+  button refused with "installed neither from a git checkout nor from git
+  with pip", and on a pip or pipx install it reinstalled without the
+  `[sdk]` extra. The copy is gone: the button now runs `ateam.update`'s
+  own `plan` and `update_code`, the same code as `python -m ateam.update`.
+- **`python -m ateam.chat.update` failed with a NameError**, with
+  `--check` as well: it used `scope` without importing it.
+- **The wiki showed the wrong memories.** It read `agents/<name>/memory/
+  *.md` under the team directory itself, ignoring `ATEAM_DURABLE_DIR` and
+  the configured memory store, so it could differ from Admin and from
+  what the agents read. It now reads the same store they do.
+
+### Added
+- **More of the record for another client.** `ateam.record.is_team(dir)`
+  says whether a directory holds a team. On `Record`: `tasks_signature()`
+  changes when the tasks, the roster or a non-tool-call event does, for
+  caching what is worked out from them; `task_history(task_id)` is every
+  change to one task and `task_overlaps(task_id)` the other open tasks
+  that write where it does; `memories(agent)` is an agent's memories as
+  saved, each with `content` and the provenance header split out as
+  `when`, `why` and `body` (LookupError for an agent not on the roster);
+  `memory_review_queued(agent)`; and `runtime_models()`, `{"runner",
+  "models"}` for the team as its supervisor would run it.
+
+### Changed
+- **The app's boundary with a-team is drawn and tested.** The question
+  was whether the app should be its own package again; not now (it was,
+  as agy-team and agy-chat, and most features touch both). Instead the
+  app reads a team only through `ateam.record`, changes it only through
+  `ateam.actions`, and otherwise uses `roster`, `channels`, `scope`,
+  `starter` and `update`, none of their private names. It names none of
+  a team's own files, and nothing in a-team except the command line
+  imports it. `evals/chat/test_app_boundary.py` enforces all of this, so
+  a split later means moving a directory.
+
 ## [4.23.0] - 2026-12-03
 
 ### Added
@@ -1574,7 +1615,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.23.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.24.0...HEAD
+[4.24.0]: https://github.com/roelle/a-team/compare/v4.23.0...v4.24.0
 [4.23.0]: https://github.com/roelle/a-team/compare/v4.22.0...v4.23.0
 [4.22.0]: https://github.com/roelle/a-team/compare/v4.21.0...v4.22.0
 [4.21.0]: https://github.com/roelle/a-team/compare/v4.20.0...v4.21.0

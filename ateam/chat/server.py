@@ -293,13 +293,7 @@ class App:
     def _cached(self, team_dir, what, compute, empty):
         # Not the event log's size: that changes with every tool call, and
         # working these out again for each one was most of a refresh.
-        key = [what, Record(team_dir).events_signature()]
-        for f in ("tasks.jsonl", "roster.json"):
-            try:
-                st = (Path(team_dir) / f).stat()
-                key.append((st.st_mtime_ns, st.st_size))
-            except OSError:
-                key.append(None)
+        key = (what, Record(team_dir).tasks_signature())
         slot = f"{team_dir}|{what}"
         hit = self._usage_cache.get(slot)
         if hit and hit[0] == key:
@@ -326,15 +320,13 @@ class App:
 
     def task(self, team: str, task_id: str) -> dict:
         """One task with everything about it: its log, its messages, its reviews."""
-        from ateam import tasks as tasks_lib
         t = self.team(team)
         rec = Record(t.dir)
         row = next((x for x in self.tasks(team) if x["id"] == task_id), None)
         if row is None:
             raise LookupError(f"no task {task_id}")
-        state = tasks_lib.snapshot(t.dir)
-        return {"task": row, "overlaps": tasks_lib.overlaps(state, state[task_id]),
-                "history": stamped([e for e in tasks_lib.read(t.dir) if e.get("id") == task_id]),
+        return {"task": row, "overlaps": rec.task_overlaps(task_id),
+                "history": stamped(rec.task_history(task_id)),
                 "messages": stamped([m for m in rec.bus() if m.get("task_id") == task_id][-200:]),
                 "reviews": stamped([r for r in rec.reviews() if r.get("task_id") == task_id])}
 
@@ -566,15 +558,15 @@ class App:
         memory reviews, and how recall has gone for it."""
         t = self.team(team)
         rec = Record(t.dir)
-        content = {m["name"]: m["content"] for m in actions.memories(t.dir, agent)}
+        if agent not in rec.agents():
+            raise actions.OperatorError(f"no teammate named {agent!r}")
+        saved = {m["name"]: m for m in rec.memories(agent)}
         stats = rec.memory_stats(agent)
-        from ateam.memory import extract_provenance
         for m in stats:
-            _, why, body = extract_provenance(content.get(m["name"], ""))
-            m["content"], m["why"] = body, why or ""
+            mem = saved.get(m["name"], {})
+            m["content"], m["why"] = mem.get("body", ""), mem.get("why", "")
         reviews = [e for e in rec.events("memory_review") if e.get("agent") == agent][-5:]
-        queued = any(r.get("action") == "review" and r.get("agent") == agent
-                     for r in _distill_queue().pending(t.dir))
+        queued = rec.memory_review_queued(agent)
         recall = rec.recall_stats(agent) if hasattr(rec, "recall_stats") else None
         return {"memories": stats, "archived": rec.memory_archive(agent),
                 "reviews": list(reversed(reviews)), "review_queued": queued, "recall": recall}
@@ -614,7 +606,7 @@ class App:
         from . import update as up
         if body.get("action") == "check":
             try:
-                return up.plan_self()
+                return up.plan()
             except Exception as e:
                 return {"error": str(e)}
         if body.get("action") == "restart":
@@ -707,11 +699,6 @@ def mentions_me(m: dict, handles: set[str], said=None) -> bool:
     if said and said.search(channels.prose(text)):
         return True
     return "user" in (m.get("mentions") or []) and not (said and said.search(text))
-
-
-def _distill_queue():
-    from ateam import distill_queue
-    return distill_queue
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -845,11 +832,7 @@ class Handler(BaseHTTPRequestHandler):
                 # The team's runner -- its roster's supervisor block, as
                 # the supervisor Start launches would use -- not this app's
                 # environment, which named no runner and listed nothing.
-                from ateam import runner as runner_lib
-                td = self.app.team(team).dir
-                cls = runner_lib.runner_class(team_dir=td)
-                return self._json({"runner": getattr(cls, "label", None),
-                                   "models": runner_lib.list_models(team_dir=td)})
+                return self._json(Record(self.app.team(team).dir).runtime_models())
             if path == "/api/activity":
                 rows = Record(self.app.team(team).dir).activity(q.get("agent") or "")
                 return self._json({"events": stamped(rows)})

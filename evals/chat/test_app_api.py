@@ -212,12 +212,16 @@ def test_search(server):
 def test_wiki(server):
     app, port, td, _ = server
     (td / "NORMS.md").write_text("## Review\nAlways run the proof.\n")
-    mem = td.parent / "agents" / "qa" / "memory"
-    mem.mkdir(parents=True)
-    (mem / "proofs.md").write_text("run proofs before approving")
+    # Wherever the team keeps its agents (ATEAM_DURABLE_DIR can move them):
+    # the wiki reads the store the agents and the admin page use.
+    from ateam import memory_log
+    store = memory_log.open_store(td, "qa")
+    store.save("proofs", "", "run proofs before approving")
+    store.close()
     _, w = call(port, "GET", "/api/wiki?team=demo", token=app.token)
     assert "Always run the proof" in w["norms"]
     assert w["memories"]["qa"][0]["name"] == "proofs"
+    assert "run proofs before approving" in w["memories"]["qa"][0]["content"]
 
 
 def test_activity_shows_one_agents_events(server):

@@ -18,6 +18,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ateam import scope
+from ateam.update import UpdateError, plan, update_code
+
 from .teams import supervisor_python
 
 
@@ -37,56 +40,14 @@ def _ateam(args: list[str], log) -> dict:
         return {"error": f"ateam.update exited {proc.returncode} with no result"}
 
 
-def checkout() -> Path | None:
-    repo = Path(__file__).resolve().parent.parent
-    return repo if (repo / ".git").exists() else None
-
-
-def plan_self() -> dict:
-    from ateam import update as up
-    repo = checkout()
-    if repo is not None:
-        return up.plan(repo=repo)
-    url = _pip_source()
-    if url:
-        tags = [line.rsplit("refs/tags/", 1)[-1] for line in
-                up._run(["git", "ls-remote", "--tags", "--refs", url]).splitlines()]
-        return {"kind": "pip", "url": url, "target": up._newest_tag(tags)}
-    return {"kind": "unknown"}
-
-
-def _pip_source() -> str | None:
-    try:
-        from importlib import metadata
-        raw = metadata.distribution("a-team").read_text("direct_url.json")
-        url = (json.loads(raw) if raw else {}).get("url", "")
-    except Exception:
-        return None
-    return url[4:] if url.startswith("git+") else (url or None)
-
-
-def update_self(p: dict) -> str:
-    from ateam import update as up
-    if p["kind"] in ("git", "git-tag"):
-        return up.update_code(p)
-    if p["kind"] == "pip":
-        if not p.get("target"):
-            raise up.UpdateError(f"no release tags at {p['url']}")
-        up._run([*up.installer(), f"a-team @ git+{p['url']}@{p['target']}"])
-        return f"installed a-team {p['target']}"
-    raise up.UpdateError("a-team is installed neither from a git checkout nor from "
-                         "git with pip; update it the way you installed it")
-
-
 def run(team_dirs: list[Path], now: bool = False, log=print) -> dict:
     """Steps 1-3. Returns what each did; raises nothing (errors are reported)."""
-    from ateam import update as up
     result: dict = {}
     log("updating a-team…")
     try:
-        result["code"] = update_self(plan_self())
+        result["code"] = update_code(plan())
         log(result["code"])
-    except up.UpdateError as e:
+    except UpdateError as e:
         return {**result, "error": f"a-team: {e}"}
     log("restarting the teams gracefully…")
     args = ["--no-code", "--no-wait"] + (["--now"] if now else [])
@@ -110,7 +71,7 @@ def main(argv=None) -> int:
     ap.add_argument("--team-dir", action="append", default=[])
     a = ap.parse_args(argv)
     if a.check:
-        print(json.dumps(plan_self(), indent=2))
+        print(json.dumps(plan(), indent=2))
         return 0
     teams = discover(Path(a.teams_root).expanduser(), [Path(p) for p in a.team_dir])
     out = run([t.dir for t in teams.values()], now=a.now)

@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.23.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.24.0"
 a-team
 ```
 
@@ -479,6 +479,17 @@ it over HTTP: the token and Host checks, mention-only waking, threads, DMs,
 channels, models, artifact confinement, the live feed, search and the wiki,
 and the admin API: agents, norms, memories, everyone-channels, restart and
 update.
+
+One test is about the shape of the code rather than what it does. The app
+sits on a-team and a-team does not know it is there: `ateam/chat` reads a
+team only through `ateam.record`, changes it only through `ateam.actions`,
+and otherwise uses `roster`, `channels`, `scope`, `starter` and `update`,
+none of their private names. It names none of a team's own files
+(`roster.json`, `bus.jsonl` and the rest are Record's to read), and
+nothing in a-team except the command line imports the app.
+`evals/chat/test_app_boundary.py` checks all of this over the source, so a
+change to a file format reaches the app through `record`, and lifting the
+app into a package of its own would mean moving a directory.
 
 ## License
 
