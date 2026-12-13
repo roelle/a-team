@@ -55,7 +55,11 @@ TOOLS = [
           "task_id": string("The task this is about, if any"),
           "thread": string("To reply in a thread: the id of any message in it "
                            "(shown as [id ...] on every message you receive); the "
-                           "reply goes under the thread's first message")},
+                           "reply goes under the thread's first message"),
+          "predicted": string("When this goes to the operator: one line on how you expect "
+                              "them to react (\"approves, asks what it costs\"). It is kept "
+                              "with the message, not shown to them, and compared with what "
+                              "they say -- how you learn how they think")},
          ["to", "content"]),
     tool("post_to_channel",
          "Post to a channel you are a member of. Everyone in it can read it; it "
@@ -69,7 +73,11 @@ TOOLS = [
                    "description": "What this post is; same kinds as send_to_teammate"},
           "thread": string("Id of any message in the thread this replies in, if any; "
                            "the reply goes under the thread's first message"),
-          "task_id": string("The task this is about, if any")},
+          "task_id": string("The task this is about, if any"),
+          "predicted": string("When this goes to the operator: one line on how you expect "
+                              "them to react (\"approves, asks what it costs\"). It is kept "
+                              "with the message, not shown to them, and compared with what "
+                              "they say -- how you learn how they think")},
          ["channel", "content"]),
     tool("list_channels",
          "List the channels you are in, with their members and topics, and "
@@ -147,6 +155,14 @@ TOOLS = [
           "why": string("Why it happened"),
           "change": string("What you changed, or why nothing")},
          ["task_id", "finding_id", "why"]),
+    tool("mark_prediction",
+         "Mark a teammate's prediction of how the operator would react: hit "
+         "if it got the substance of their reaction right, miss if not, and "
+         "why. You cannot mark your own.",
+         {"msg_id": string("The id of the message the prediction was made with"),
+          "verdict": {"type": "string", "enum": ["hit", "miss"]},
+          "why": string("One sentence: what they actually cared about")},
+         ["msg_id", "verdict"]),
     tool("list_reviews",
          "List durable verification reviews recorded for this team, newest "
          "first. A long history is cut short with a count of what was left "
@@ -770,14 +786,21 @@ def _send(t: Transport, a: dict) -> str:
             return (f"[refused: task {task_id} requires an approved review before "
                     f"its result goes to the user, and none names it. Have a "
                     f"teammate record_review(..., task_id='{task_id}') first]")
+    meta = {}
+    if to == "user":
+        predicted, refusal = _prediction(t, a)
+        if refusal:
+            return refusal
+        if predicted:
+            meta["predicted"] = predicted
     thread = a.get("thread").strip() if isinstance(a.get("thread"), str) and a.get("thread").strip() else None
     if thread:
         try:
-            out = t.send(to, content, kind=kind, task_id=task_id or None, thread=thread)
+            out = t.send(to, content, kind=kind, task_id=task_id or None, thread=thread, **meta)
         except TypeError:
             out = t.send_kind(to, f"[thread {thread}] {content}", kind=kind, task_id=task_id or None)
     else:
-        out = t.send_kind(to, content, kind=kind, task_id=task_id or None)
+        out = t.send_kind(to, content, kind=kind, task_id=task_id or None, **meta)
     if not out.startswith("[error"):
         who = heartbeat.describe(_team_dir(t))
         if to == "user":
@@ -789,6 +812,30 @@ def _send(t: Transport, a: dict) -> str:
     return out
 
 
+def _prediction(t: Transport, a: dict, required: bool = True) -> tuple[str | None, str | None]:
+    """(the message's predicted operator reaction, a refusal): refused when
+    the roster's operator_predictions asks for one and none was given."""
+    raw = a.get("predicted")
+    predicted = " ".join(raw.split())[:300] if isinstance(raw, str) and raw.strip() else None
+    if predicted or not required:
+        return predicted, None
+    from . import predictions
+    if predictions.config(_team_dir(t)).get("require"):
+        return None, ("[refused: this team predicts the operator's reaction to every message "
+                      "to them: pass predicted, one line on how you expect them to react]")
+    return None, None
+
+
+def _mark_prediction(t: Transport, a: dict) -> str:
+    from . import predictions
+    try:
+        row = predictions.mark(_team_dir(t), str(a.get("msg_id") or "").strip(),
+                               str(a.get("verdict") or ""), t.me, str(a.get("why") or ""))
+    except predictions.PredictionError as e:
+        return f"[error: {e}]"
+    return f"[marked {row['msg_id']} a {row['verdict']}]"
+
+
 def _post_to_channel(t: Transport, a: dict) -> str:
     from . import channels
     chan, content = _args("post_to_channel", a, "channel", "content")
@@ -797,9 +844,15 @@ def _post_to_channel(t: Transport, a: dict) -> str:
         return f"[error: kind must be one of {', '.join(KINDS)}, not {kind!r}]"
     thread = a.get("thread").strip() if isinstance(a.get("thread"), str) and a.get("thread").strip() else None
     task_id = a.get("task_id").strip() if isinstance(a.get("task_id"), str) else None
+    td = _team_dir(t)
+    to_operator = "user" in channels.mentioned(
+        content, [], channels._roster_agents(td), roster_lib.aliases(channels._roster_doc(td)))
+    predicted, refusal = _prediction(t, a, required=to_operator)
+    if refusal:
+        return refusal
     try:
-        out = channels.post(t, _team_dir(t), chan, content, kind=kind, thread=thread,
-                            task_id=task_id or None)
+        out = channels.post(t, td, chan, content, kind=kind, thread=thread,
+                            task_id=task_id or None, predicted=predicted)
     except channels.ChannelError as e:
         return f"[refused: {e}]"
     woke = ", ".join(out["woke"]) or "nobody (no one was mentioned)"
@@ -1133,6 +1186,7 @@ def main(transport: Transport, admin: bool = False):
         "record_review": lambda a: _record_review(transport, a),
         "list_reviews": lambda a: _list_reviews(transport, str(a.get("task_id") or "").strip()),
         "answer_finding": lambda a: _answer_finding(transport, a),
+        "mark_prediction": lambda a: _mark_prediction(transport, a),
         "record_retro": lambda a: _record_retro(transport, a),
         "list_retros": lambda a: _list_retros(transport),
     }

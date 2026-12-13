@@ -7,6 +7,45 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.27.0] - 2026-12-12
+
+### Added
+- **Agents predict how the operator will react, and learn from how they
+  did.** `send_to_teammate(to="user", ...)` and `post_to_channel(...)`
+  take `predicted`: one line on how the agent expects the operator to
+  react ("approves, asks what it costs"). It is kept on the bus record
+  with the message, as a new `predicted` message field carried by the
+  transports' extra fields (a transport's `post()` may now take extra
+  fields), and never shown in the message. The operator's reaction is
+  their first reply in the message's thread or, for a direct message,
+  their next direct message to that agent, unless the agent wrote there
+  again with a new prediction first, which then gets it. The
+  supervisor's idle loop looks once a minute and writes each pair to
+  `predictions.jsonl` (`paired` rows: `msg_id`, `author`, `predicted`,
+  `message`, `actual_reply_id`, `actual`). Someone other than the author
+  marks it hit or miss, with why: the roster's `judge` model (any recall
+  judge settings, `judge_via`, `key_env`, may sit beside it), recorded
+  as `judge:<model>`; else the `reviewer` agent, which the supervisor
+  sends a review message listing the pairs to mark (its own predictions
+  go to another agent); and anyone but the author can use the new tool
+  `mark_prediction(msg_id, hit|miss, why)`. Each miss is sent once to
+  its author as a review asking it to save what it learned about how
+  the operator thinks (`save_memory`). Roster: `"operator_predictions":
+  {"require": false, "judge": null, "reviewer": null, "lessons": true}`.
+  With `require`, a message to the operator (a direct message, or a
+  channel post that @mentions them or one of their handles) without
+  `predicted` is refused; `"lessons": false` turns the lessons off.
+  `python -m ateam.supervisor --report` adds each agent's hit rate
+  (hits / marked, and answered of predicted), and
+  `ateam.predictions.report()` returns the numbers. The chat page does
+  not show predictions. Asked for by a downstream team that kept it by
+  hand (a principle, a hand-kept log, a weekly hit rate): it measures
+  whether agents get better at modelling the operator from normal work,
+  not evals, and turns each miss into a memory lesson. The operator
+  added that the team can have its own style but should be able to
+  write like them when needed, and that several models should help get
+  there; here a judge model other than the author's marks the guesses.
+
 ## [4.26.0] - 2026-12-12
 
 ### Added
@@ -1815,7 +1854,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.26.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.27.0...HEAD
+[4.27.0]: https://github.com/roelle/a-team/compare/v4.26.0...v4.27.0
 [4.26.0]: https://github.com/roelle/a-team/compare/v4.25.0...v4.26.0
 [4.25.0]: https://github.com/roelle/a-team/compare/v4.24.0...v4.25.0
 [4.24.0]: https://github.com/roelle/a-team/compare/v4.23.0...v4.24.0

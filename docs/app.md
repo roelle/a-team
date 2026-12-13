@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.27.0"
 a-team
 ```
 
@@ -485,6 +485,9 @@ authentication, or keep it on loopback and tunnel to it.
 - Update refuses a checkout with local changes rather than overwrite them.
 - No desktop notifications; the tab title gets a dot when an agent writes to
   you.
+- The chat page does not show an agent's predicted reaction to a message
+  (a-team 4.27's `predicted`), nor the hit or miss it was marked; those are
+  in `predictions.jsonl` and `python -m ateam.supervisor --report`.
 
 ## Tests
 

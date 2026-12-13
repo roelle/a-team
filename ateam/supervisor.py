@@ -2688,6 +2688,7 @@ class Supervisor:
             else:
                 self.auto_cycle()
                 self._maybe_distill_sweep()
+                self._maybe_predictions()
                 stop.wait(self.poll)
 
     # --- graceful restart ----------------------------------------------
@@ -3096,6 +3097,67 @@ class Supervisor:
             pass
         return {"ran": True, "agents": take, "skipped": skip, "failed": failed,
                 "results": results}
+
+    def _maybe_predictions(self, force: bool = False) -> dict:
+        """From the daemon's idle loop, at most once a minute: pair each
+        predicted operator reaction with the reaction (ateam.predictions),
+        have it marked -- by the judge model, else the reviewer agent -- and
+        send each miss back to its author as a lesson."""
+        now = time.monotonic()
+        if not force and now - getattr(self, "_predictions_looked_at", -60.0) < 60:
+            return {}
+        self._predictions_looked_at = now
+        from . import predictions
+        done = {"paired": 0, "judged": 0, "asked": [], "lessons": 0}
+        try:
+            bus = load_transport("supervisor")
+            cfg = predictions.config(self.team_dir)
+            new = predictions.sync(self.team_dir)
+            done["paired"] = len(new)
+            unjudged = []
+            for pair in new:
+                if cfg.get("judge") and predictions.judge(self.team_dir, pair, cfg):
+                    done["judged"] += 1
+                else:
+                    unjudged.append(pair)
+            for reviewer, pairs in self._prediction_reviewers(cfg, unjudged).items():
+                lines = [f"- {p['msg_id']} by {p['author']}: wrote \"{p['message'][:200]}\"; "
+                         f"predicted \"{p['predicted']}\"; the operator replied "
+                         f"\"{p['actual'][:300]}\"" for p in pairs]
+                bus.send_kind(
+                    reviewer, "Mark these predictions of the operator's reaction with "
+                    "mark_prediction(msg_id, hit|miss, why): hit if it got the substance of "
+                    "their reaction right.\n" + "\n".join(lines), kind="review")
+                done["asked"].append(reviewer)
+            if cfg.get("lessons", True):
+                for pair in predictions.lessons_due(self.team_dir):
+                    if pair.get("author") in self.agents:
+                        bus.send_kind(pair["author"], predictions.lesson_text(pair),
+                                      kind="review")
+                        done["lessons"] += 1
+                    predictions.lesson_sent(self.team_dir, pair["msg_id"])
+            if any((done["paired"], done["lessons"])):
+                self._log(f"[supervisor] predictions: {done['paired']} reaction(s) recorded, "
+                          f"{done['judged']} judged, {done['lessons']} lesson(s) sent"
+                          + (f"; asked {', '.join(done['asked'])} to mark"
+                             if done["asked"] else ""))
+        except Exception as e:
+            self._log(f"[supervisor] predictions: {type(e).__name__}: {e}")
+        return done
+
+    def _prediction_reviewers(self, cfg: dict, pairs: list[dict]) -> dict[str, list[dict]]:
+        """{reviewer: pairs to mark}: the configured reviewer, or for its own
+        predictions (nobody marks their own) the team's principal."""
+        want = cfg.get("reviewer")
+        if not want or not pairs:
+            return {}
+        out: dict[str, list[dict]] = {}
+        principal = next((a for a in self.agents if a != want), None)
+        for p in pairs:
+            who = want if p.get("author") != want else principal
+            if who and who in self.agents:
+                out.setdefault(who, []).append(p)
+        return out
 
     def _maybe_distill_sweep(self) -> None:
         """From the daemon's idle loop: at most one look a minute."""
@@ -4940,7 +5002,8 @@ def main(argv=None, runner=None):
 
     if args.report:
         rep = generate_report(team_dir)
-        print(format_report(rep))
+        from . import predictions
+        print(format_report(rep) + predictions.format_report(predictions.report(team_dir)))
         return
 
     if args.cost:

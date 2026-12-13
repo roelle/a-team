@@ -148,7 +148,7 @@ class FileTransport(Transport):
     def post(self, channel: str, members: list[str], content: str, kind: str = "work",
              mentioned: set[str] | None = None, task_id: str | None = None,
              thread: str | None = None, author: str | None = None,
-             wake: set[str] | None = None) -> str:
+             wake: set[str] | None = None, **extra) -> str:
         """The post is logged to bus.jsonl once, addressed to '#<channel>';
         each member's inbox gets a copy, quiet unless they were mentioned or
         are in `wake` (members every post to the channel wakes)."""
@@ -156,7 +156,7 @@ class FileTransport(Transport):
         waking = mentioned | (wake or set())
         thread = self._thread_root(thread)
         entry = self._entry(self.me, f"#{channel}", content, kind, task_id,
-                            channel=channel, thread=thread, author=author)
+                            channel=channel, thread=thread, author=author, **extra)
         if mentioned:
             entry["mentions"] = sorted(mentioned)
         with self.log.open("a") as f:

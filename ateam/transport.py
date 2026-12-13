@@ -51,7 +51,7 @@ def wakes(kind: str | None) -> bool:
 #:            a channel post to a member it did not mention
 #:   failing  the agent a notice says is failing, so that the notice can
 #:            stop waiting on a person once that agent recovers
-EXTRA_FIELDS = ("channel", "thread", "author", "quiet", "failing")
+EXTRA_FIELDS = ("channel", "thread", "author", "quiet", "failing", "predicted")
 
 
 @dataclass
@@ -71,6 +71,9 @@ class Message:
     # Set by the supervisor, never by a sender: a turn that read this
     # failed before it finished, and this is what that turn had done.
     redelivered: str | None = None
+    # How the sender expected the operator to react (ateam.predictions):
+    # kept on the record, never shown in the message.
+    predicted: str | None = None
 
     @property
     def wakes(self) -> bool:
@@ -110,7 +113,8 @@ class Message:
                    kind=d.get("kind") or "work", task_id=d.get("task_id"),
                    channel=d.get("channel"), thread=d.get("thread"),
                    author=d.get("author"), quiet=bool(d.get("quiet")), failing=d.get("failing"),
-                   redelivered=d.get("redelivered") or None)
+                   redelivered=d.get("redelivered") or None,
+                   predicted=d.get("predicted") or None)
 
 
 class Transport(ABC):
@@ -170,7 +174,7 @@ class Transport(ABC):
         does not gets the kind and task written into the text instead -- the
         recipient still sees it, at the cost of such a message waking them.
         """
-        if kind == "work" and not task_id:
+        if kind == "work" and not task_id and not any(meta.values()):
             return self.send(to, content)
         try:
             return self.send(to, content, kind=kind, task_id=task_id, **meta)
@@ -182,7 +186,7 @@ class Transport(ABC):
     def post(self, channel: str, members: list[str], content: str, kind: str = "work",
              mentioned: set[str] | None = None, task_id: str | None = None,
              thread: str | None = None, author: str | None = None,
-             wake: set[str] | None = None) -> str:
+             wake: set[str] | None = None, **extra) -> str:
         """Post to a channel: one copy to each member, quiet unless mentioned
         or in `wake` (the members every post to the channel wakes).
 
@@ -196,7 +200,7 @@ class Transport(ABC):
             if name == self.me:
                 continue
             meta = {"channel": channel, "thread": thread, "author": author,
-                    "quiet": name not in waking}
+                    "quiet": name not in waking, **extra}
             try:
                 self.send(name, content, kind=kind, task_id=task_id, **meta)
             except TypeError:

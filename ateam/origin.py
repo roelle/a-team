@@ -38,7 +38,7 @@ LOCAL = frozenset("""
     view_file edit_file create_file find_file search_directory list_directory
     invoke_subagent
     broadcast check_inbox list_channels list_retros list_reviews list_teammates
-    post_to_channel record_retro record_review answer_finding send_to_teammate team_status
+    post_to_channel record_retro record_review answer_finding mark_prediction send_to_teammate team_status
     start_team stop_team roster_add roster_remove grant_workspace revoke_workspace
     claim_task complete_task create_task list_tasks update_task
     my_activity my_capabilities whoami

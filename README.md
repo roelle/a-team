@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.27.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.27.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -240,7 +240,8 @@ Useful while it runs, or after:
 
 ```bash
 --chat            talk to the team, one message at a time
---report          who did what, from the record rather than from memory
+--report          who did what, from the record rather than from memory,
+                  and how often each agent predicted your reaction right
 --cost            spend per agent
 --status          who has mail waiting
 --distill <agent> have an agent write what it has learned into memory
@@ -908,7 +909,9 @@ cost six turns (request, forward, verdict, cc, user, cc); now
 nothing. The tool result says `[queued for X; ...]` and whether a supervisor
 is running to deliver it — never "delivered", which a manager once read as
 received and waited on eleven times in seven minutes. `list_retros` reads
-back what `record_retro` wrote.
+back what `record_retro` wrote. A message to the operator may also carry
+`predicted`, one line on how the agent expects them to react; see
+"Predicting the operator" below.
 
 **A review's findings are a list.** `record_review(..., finding_list=[{id,
 text, axis, severity, round}])` records each defect on its own (`id`
@@ -992,6 +995,48 @@ turn, that is the first model call after `direct_reminder_gap` seconds
 `memory_nudge_tokens` nudge once each time the context passes the limit,
 armed again when it falls back below. Both keys are set like the two
 above, at the top level or per agent. State is `direct_turns.json`.
+
+### Predicting the operator
+
+An agent writing to you can say how it expects you to react, and find out
+whether it was right. `send_to_teammate(to="user", ..., predicted="approves,
+asks what it costs")` and `post_to_channel(..., predicted=...)` take one
+line; it is kept on the bus record with the message and never shown in it.
+Your reaction is your first reply in that message's thread or, for a direct
+message, your next direct message to that agent, unless the agent wrote
+there again with a new prediction first, which then gets it. The
+supervisor's idle loop pairs them once a minute and writes each pair to
+`<team_dir>/predictions.jsonl`.
+
+Someone other than the author marks each pair hit or miss, with why. The
+roster decides who:
+
+```json
+{"operator_predictions": {"require": false, "judge": null,
+                          "reviewer": null, "lessons": true}}
+```
+
+`judge` names a model that marks them (recorded as `judge:<model>`; the
+recall judge's settings, `judge_via`, `key_env` and so on, may sit beside
+it). A model other than the author's is the point: one model does not grade
+its own guess, and several models together are how a team learns to write
+like you when it needs to. With no judge, the `reviewer` agent is sent the
+pairs as a `review` message from the supervisor, its own predictions going
+to another agent, and marks them with `mark_prediction(msg_id, hit|miss,
+why)`; any agent but the author can use that tool, and the author is
+refused. Each miss goes back to its author once, as a review asking what it
+says about how you think, decide or like to be written to, to be saved with
+`save_memory`; `"lessons": false` turns that off. With `"require": true`, a
+message to you (a direct message, or a post that @mentions you or one of
+your handles) without `predicted` is refused, which says to pass it.
+
+`python -m ateam.supervisor --report` ends with each agent's hit rate,
+hits / marked, with how many of its predictions you answered;
+`ateam.predictions.report()` returns the numbers. A downstream team kept
+all of this by hand, as a principle, a log and a weekly hit rate, because
+it measures whether agents get better at modelling you from normal work
+rather than from evals, and makes a memory lesson of every miss. The chat
+page does not show predictions.
 
 ### What is waiting on you
 
@@ -1848,7 +1893,7 @@ someone else's checkout.
 Besides direct messages, a team can have channels: named rooms of agents
 (`<team_dir>/channels.json`; a team without one has an implicit `#general`
 with everyone). Agents post with `post_to_channel(channel, content, [kind],
-[thread], [task_id])` and see theirs with `list_channels()`.
+[thread], [task_id], [predicted])` and see theirs with `list_channels()`.
 
 **A post wakes only the agents it mentions** -- `@coder`, `@here` (the
 channel), `@all` (the whole roster, members or not). Every other member gets
@@ -2414,7 +2459,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.27.0"
 python -m ateam.supervisor --version
 ```
 

@@ -329,7 +329,7 @@ def mentioned(content: str, channel_members: list[str], roster: list[str],
 
 def post(transport, team_dir, channel: str, content: str, kind: str = "work",
          thread: str | None = None, task_id: str | None = None,
-         author: str | None = None) -> dict:
+         author: str | None = None, predicted: str | None = None) -> dict:
     """Post as `transport.me`. Returns {"id", "channel", "woke": [...]}.
 
     An agent may post only to a channel it belongs to; the user may post
@@ -350,10 +350,13 @@ def post(transport, team_dir, channel: str, content: str, kind: str = "work",
     listening = (set(load(team_dir).get(chan, {}).get("wake") or ()) & set(chan_members)) - {who}
     woke = (named - {"user"}) | listening
     recipients = sorted((set(chan_members) | woke) - {who, "user"})
-    if "wake" in inspect.signature(transport.post).parameters:
+    params = inspect.signature(transport.post).parameters
+    extra = {"predicted": predicted} if predicted and any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()) else {}
+    if "wake" in params:
         post_id = transport.post(chan, recipients, content, kind=kind, mentioned=named,
                                  task_id=task_id, thread=thread, author=author,
-                                 wake=listening)
+                                 wake=listening, **extra)
     else:                       # a transport from before the wake list
         post_id = transport.post(chan, recipients, content, kind=kind,
                                  mentioned=named | listening,
