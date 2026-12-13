@@ -144,9 +144,10 @@ checked by anything.** Reviews used to record defects as one free-text
 `findings` string. A team hand-wrote an `F<n> [R1|comms|BLK] + WHY`
 convention into that string and it was enforced by no code; on that team 63%
 of 177 findings over two weeks saved no durable lesson. `record_review` now
-takes `finding_list`, one `{id, text, axis, severity, round}` per defect,
-with ids `F1`, `F2`... and a round counted from the earlier reviews of the
-same task. `answer_finding` lets the author answer each one, and
+takes `finding_list`, one `{id, text, axis, severity, round}` per defect:
+`id` defaults to `F1`, `F2`... by position and may be given, and `round`
+defaults to one more than the earlier reviews of the same task (`what` is
+how it is matched when there is no `task_id`) but may be set explicitly. `answer_finding` lets the author answer each one, and
 `Record.review_defects(days=7)` counts round-1 findings by author and axis.
 The text summary is still written for older readers, and a plain string
 still works (the review is "untagged", and the count says how many). If you
@@ -322,7 +323,9 @@ The same rule keeps being rediscovered one layer down. A full disk raised
 makes a failed log write a counted, reported drop rather than an exit. A
 turn that spent its whole clock being refused 503s read as a slow agent, so
 `fallback_models` never fired; a timeout after two or more capacity refusals
-is now said to be a capacity failure and fails over. A background thread
+is now said to be a capacity failure, and the model is cooled down and the
+next attempt runs on a fallback when one is named and not itself cooling
+(`cool_down` returns False otherwise, and the plain timeout retry stands). A background thread
 rewrites the supervisor heartbeat (`supervisor.json`, with `busy` saying what
 it waits on) during a distill, retro or memory review that runs in the
 supervisor's own thread, so a long wait does not read as "no supervisor".
