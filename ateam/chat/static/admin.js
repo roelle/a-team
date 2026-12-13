@@ -275,7 +275,7 @@ function renderMemories() {
     ? `${r.memories.length} memories; ${unread} never read back.` + (r.review_queued ? " A review is queued." : "") : "";
   $("#review-now").disabled = !!r.review_queued || !r.memories.length;
   $("#memories").innerHTML = S.memories.map((m, i) => `<div class="card memory" data-i="${i}">
-    <div class="head"><span class="name">${esc(m.name)}</span><span class="desc">${esc(m.description)}</span>
+    <div class="head"><span class="name">${m.pinned ? '<span title="Pinned: shown, short, on every wake">📌 </span>' : ""}${esc(m.name)}${m.kind === "principle" ? ' <span class="sub" title="A principle: judged on its own bar by recall">principle</span>' : ""}</span><span class="desc">${esc(m.description)}</span>
       <button class="btn small ghost" data-act="edit">Edit</button><button class="btn small ghost" data-act="delete">Delete</button></div>
     <div class="meta">${memoryMeta(m)}${m.why ? ` · why: ${esc(m.why)}` : ""}</div>
     <pre>${esc(m.content)}</pre></div>`).join("") || `<p class="sub">${esc(agent)} has saved nothing${$("#mem-unread").checked ? " unread" : ""}.</p>`;
@@ -307,9 +307,14 @@ function memoryModal(m) {
   modal(`<h3>${m ? "Edit" : "New"} memory for ${esc(agent)}</h3>
     <label>Name</label><input type="text" name="name" value="${esc(m?.name)}" ${m ? "readonly" : "required"}>
     <label>One-line description</label><input type="text" name="description" value="${esc(m?.description)}">
-    <label>Content</label><textarea name="content" rows="10" required>${esc(m?.content)}</textarea>`,
+    <label>Content</label><textarea name="content" rows="10" required>${esc(m?.content)}</textarea>
+    <label title="Shown, short, on every wake, whatever the message; at most 5 per agent"><input type="checkbox" name="pinned" ${m?.pinned ? "checked" : ""}> Pinned: on every wake</label>
+    <label>Kind</label><select name="kind"><option value="detail">detail: a fact, a recipe, a gotcha</option>
+      <option value="principle" ${m?.kind === "principle" ? "selected" : ""}>principle: a rule for how it works</option></select>
+    ${m?.triggers?.length ? `<p class="sub">Comes up before ${esc(m.triggers.join("; "))}; kept when you save.</p>` : ""}`,
     async (fd) => {
-      await api("/api/memory", { action: "save", agent, name: fd.get("name"), description: fd.get("description"), content: fd.get("content") });
+      await api("/api/memory", { action: "save", agent, name: fd.get("name"), description: fd.get("description"), content: fd.get("content"),
+                                 pinned: fd.get("pinned") === "on", kind: fd.get("kind") });
       toast("memory saved"); await loadMemories();
     });
 }

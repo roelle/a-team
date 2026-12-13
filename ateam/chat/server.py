@@ -565,6 +565,8 @@ class App:
         for m in stats:
             mem = saved.get(m["name"], {})
             m["content"], m["why"] = mem.get("body", ""), mem.get("why", "")
+            m["pinned"], m["kind"] = mem.get("pinned", False), mem.get("kind", "detail")
+            m["triggers"] = mem.get("triggers", [])
         reviews = [e for e in rec.events("memory_review") if e.get("agent") == agent][-5:]
         queued = rec.memory_review_queued(agent)
         recall = rec.recall_stats(agent) if hasattr(rec, "recall_stats") else None
@@ -581,7 +583,8 @@ class App:
         if body.get("action") == "save":
             return actions.save_memory(t.dir, body.get("agent") or "", body.get("name") or "",
                                        body.get("content") or "", body.get("description") or "",
-                                       by=self.author)
+                                       by=self.author, pinned=body.get("pinned"),
+                                       kind=body.get("kind"))
         if body.get("action") == "delete":
             return actions.delete_memory(t.dir, body.get("agent") or "", body.get("name") or "",
                                          by=self.author)

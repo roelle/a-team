@@ -7,6 +7,104 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.26.0] - 2026-12-12
+
+### Added
+- **Pinned memories.** `save_memory(pinned=true)` marks a memory the
+  agent must never lose sight of. It is shown on every wake, short
+  (about 300 characters, with `read_memory` for the rest), ahead of what
+  recall picks and whether recall is on or not, and it is left out of
+  judged recall. `memory_index` marks it `[pinned]`. At most 5 per agent
+  (the roster's `memory_pinned_max`): the sixth is refused, naming the
+  five. `pinned=false` unpins; left out, a memory keeps what it had, and
+  a merge keeps it if any source was pinned. The operator pins from
+  Admin → Memories (a **Pinned** checkbox in the editor, 📌 on the card).
+  Asked for by a team whose core principles recall filtered out: the
+  judge is told to choose none unless one clearly applies, and in one
+  agent's hour of writing documents it showed nothing on 5 of 6 wakes,
+  with both of that agent's memories on how to communicate in the pool
+  every time.
+- **A memory has a `kind`: `principle` or `detail`.**
+  `save_memory(kind="principle")`, or **Kind** in the Admin editor, marks
+  a rule for how the agent works ("answer the operator in the thread
+  they wrote in"); `detail`, the default, is everything else. Recall
+  judges principles apart: every one is a candidate (up to
+  `principle_candidates`, default 20), with its own prompt, which says a
+  principle applies when the situation it is about is the situation
+  here, even with no words in common; its own count (`max_principles`,
+  default 2, shown ahead of the details); and, if `principle_judge`
+  names one, its own model. All three sit under the roster's
+  `memory_recall`. The `recall` event records them as `principles`, and
+  `memory_index` marks them `[principle]`. A judge tuned against decoys
+  had turned broad principles away.
+- **Findings as data.** `record_review` takes `finding_list`, a list of
+  `{id, text, axis, severity, round}`: `id` defaults to `F1`, `F2`...,
+  and `round` to one more than the earlier reviews of the same task. The
+  text summary is still written to `findings` for older readers, and
+  findings given as a plain string still work (the review is
+  "untagged"). The author of the work, or the operator, answers one with
+  `answer_finding(task_id, finding_id, why, change)`: an unknown id is
+  refused listing the known ones, and answers go to
+  `finding_answers.jsonl`. `list_reviews` shows each finding with its
+  round, axis and severity, and its answer under it.
+  `Record.review_defects(days=7)` counts round-1 findings by author and
+  axis, how many were answered, and how many reviews were untagged;
+  `Record.finding_answers()` reads the answers. On one team, 63% of 177
+  findings over two weeks saved no durable lesson, and a hand-written
+  "F<n> [R1|comms|BLK] + WHY" convention in the findings string was
+  checked by nothing.
+- **`distill_memory(name, note_path)`** moves a memory that is reference
+  material (a recipe, a table, a long how-to) into a shared note and
+  replaces it with a one-line pointer that keeps its triggers; the
+  original is archived and can be restored. A relative `note_path` is
+  taken from the shared directory; the note is `.md` or `.txt`, the
+  memory is added as a section if it exists, and a note where the agent
+  may not write (the team directory, say) is refused. The memory review
+  prompt now names the memories that read like reference material (a
+  table, 10 or more steps, a long code listing, more than 2,500
+  characters) and says to move them. One team had 2,420 saves against 8
+  deletes; recipes and tables crowded out its principles.
+- **`HostRunner` ends a turn whose final reply sits idle.** Opt-in, in
+  the runner config: `"idle_finish": {"last_step": [...], "after": 120,
+  "every": 15}`, where `last_step` is an argv (with `{conversation}`)
+  that prints the conversation's latest step as JSON. When the same
+  final reply with no tool calls has been the latest step for `after`
+  seconds and no stop-hook line has come, the turn ends: `cancel` stops
+  what was left running, the turn is recorded with `ended_by:
+  idle_reply`, and the hook's late line for it is not counted as a turn
+  of the host's own. A model that left a background `run_command`
+  waiting on stdin sent its reply and stopped; the host's stop hook
+  waited for the command, and the turn hit its 900 s timeout and had its
+  mail redelivered, seven times in two days. The real fix is in the
+  host's stop hook; this is the fallback.
+- **The operator's reminder and the memory nudge reach a turn taken in
+  the host.** `hook_step`'s `model` hook (agy `PreInvocation`), for a
+  team agent with no supervised turn in flight (the operator typing in
+  its pane), adds the roster's new `direct_reminder` (top level or per
+  agent, which wins; `""` turns it off) once at the start of each such
+  turn, that is the first model call after `direct_reminder_gap` seconds
+  (default 60) with no model or tool step, and the memory nudge once
+  each time the context passes `memory_nudge_tokens`, armed again when
+  it falls back below. Wakes still get `operator_reminder` and the nudge
+  from the supervisor. The team had kept a hook of its own for this.
+
+### Changed
+- **`Record.memories()` carries `pinned`, `kind` and `triggers`** for
+  each memory, beside its `when`, `why` and `body`.
+
+### Fixed
+- **Saving a memory from the Admin editor keeps its triggers.** The
+  editor showed the lesson without its triggers line, and saving it
+  dropped the triggers. `actions.save_memory` keeps what the memory said
+  about itself (triggers, pinned, kind) unless the content or the call
+  says otherwise, and the editor says which calls a memory comes up
+  before.
+- **A turn the operator takes in the host's own UI records its token
+  counts.** `HostRunner` recorded such a turn as `started_by: host` and
+  nothing more; it now carries what the stop hook wrote
+  (`context_tokens`, `input_tokens`, ...), which memory triggers and the
+  memory nudge read to know how full the context is.
+
 ## [4.25.0] - 2026-12-12
 
 ### Fixed
@@ -1717,7 +1815,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.25.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.26.0...HEAD
+[4.26.0]: https://github.com/roelle/a-team/compare/v4.25.0...v4.26.0
 [4.25.0]: https://github.com/roelle/a-team/compare/v4.24.0...v4.25.0
 [4.24.0]: https://github.com/roelle/a-team/compare/v4.23.0...v4.24.0
 [4.23.0]: https://github.com/roelle/a-team/compare/v4.22.0...v4.23.0

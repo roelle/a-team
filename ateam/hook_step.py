@@ -28,8 +28,23 @@ A host whose payload carries neither is recorded with the call alone, which
 still says what the agent did and in what order.
 
 The hooks run in a person's own agy sessions too, wherever the plugin is
-installed, so anything not a supervised turn leaves at once. Exits 0 whatever
+installed, so anything not a team agent leaves at once. Exits 0 whatever
 happens: a hook that fails must not fail the turn it is watching.
+
+## Turns the operator starts in the host
+
+A wake carries the roster's `operator_reminder` and its `memory_nudge_tokens`
+nudge (supervisor._wake_notes). A turn the operator starts by typing into
+the agent's own pane is no wake, and a team kept a hook of its own to say
+the same there. Now `model`, for a team agent with no supervised turn in
+flight, adds:
+
+- the roster's `direct_reminder` -- top level, or in the agent's entry,
+  which wins -- once at the start of each such turn: the first model call
+  after `direct_reminder_gap` seconds (default 60) with no step, model or
+  tool, by that agent;
+- the memory nudge, once each time the agent's context passes
+  `memory_nudge_tokens` (again only after it has fallen back below).
 """
 import json
 import os
@@ -46,9 +61,69 @@ def run(event: str, payload: dict) -> dict:
         if tool:
             record(team_dir, agent, tool, args, payload)
             steer.count_call(team_dir, agent, tool, args)
+        direct(team_dir, agent, step_only=True)
         return {}
-    note = steer.take_notes(team_dir, agent)
+    note = "\n\n".join(x for x in (steer.take_notes(team_dir, agent),
+                                    direct(team_dir, agent)) if x)
     return {"injectSteps": [{"systemMessage": {"systemMessage": note}}]} if note else {}
+
+
+DIRECT = "direct_turns.json"
+NUDGE = ("[Your conversation holds {size:,} tokens. Before it is compacted, save what "
+         "you have learned that a later you would need -- decisions, pitfalls, where "
+         "things are -- with save_memory. This reminder comes once each time your "
+         "context passes {limit:,}.]")
+
+
+def direct(team_dir, agent: str, step_only: bool = False, now: float | None = None) -> str:
+    """What a turn the operator started in the host should carry (see "Turns
+    the operator starts in the host"), "" when nothing; with `step_only`,
+    only note that the agent took a step. Never raises."""
+    try:
+        import time
+        from pathlib import Path
+
+        from . import filelock, roster as roster_lib, steer, triggers
+        if steer.turn_of(team_dir, agent):
+            return ""                       # a wake: the supervisor said it already
+        now = time.time() if now is None else now
+        doc = roster_lib.load(Path(team_dir) / "roster.json")
+        entry = next((a for a in doc.get("agents", []) if a.get("name") == agent), {})
+
+        def setting(key, default=None):
+            return entry[key] if key in entry else doc.get(key, default)
+        path = Path(team_dir) / DIRECT
+        out = []
+        with filelock.locked(path):
+            try:
+                state = json.loads(path.read_text(encoding="utf-8"))
+                state = state if isinstance(state, dict) else {}
+            except (OSError, ValueError):
+                state = {}
+            mine = state.setdefault(agent, {})
+            gap = setting("direct_reminder_gap", 60)
+            gap = gap if isinstance(gap, (int, float)) and not isinstance(gap, bool) else 60
+            new_turn = now - float(mine.get("last") or 0) >= gap
+            mine["last"] = now
+            if not step_only:
+                reminder = setting("direct_reminder")
+                if new_turn and isinstance(reminder, str) and reminder.strip():
+                    out.append(f"[Reminder from the operator] {reminder.strip()}")
+                limit = setting("memory_nudge_tokens")
+                if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+                    size = triggers.context_tokens(team_dir, agent)
+                    if size is not None and size <= limit:
+                        mine.pop("nudged", None)        # below again: the next crossing counts
+                    elif size and not mine.get("nudged"):
+                        mine["nudged"] = True
+                        out.append(NUDGE.format(size=size, limit=limit))
+            tmp = path.with_name(f".{path.name}.{os.getpid()}")
+            tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+        return "\n\n".join(out)
+    except Exception as e:
+        print(f"[hook_step: direct-turn notes skipped: {type(e).__name__}: {e}]", file=sys.stderr)
+        return ""
 
 
 RESULT_KEYS = ("tool_response", "toolResponse", "tool_result", "toolResult", "tool_output",

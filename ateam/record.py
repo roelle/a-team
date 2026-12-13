@@ -287,6 +287,43 @@ class Record:
     def reviews(self) -> list[dict]:
         return _jsonl(self.team_dir / "reviews.jsonl")
 
+    def finding_answers(self) -> list[dict]:
+        """Authors' answers to review findings (answer_finding), oldest first."""
+        return _jsonl(self.team_dir / "finding_answers.jsonl")
+
+    def review_defects(self, days: float = 7, now: float | None = None) -> dict:
+        """What first reviews found, lately: the round-1 findings of the
+        last `days`, by author and axis, and how many the author answered.
+
+            {"days", "findings", "answered", "untagged",
+             "rows": [{"author", "axis", "findings", "answered"}]}
+
+        "untagged" counts reviews in the window that asked for changes with
+        findings only as text, which cannot be counted by axis."""
+        cutoff = time.strftime("%Y-%m-%d %H:%M:%S",
+                               time.localtime((now or time.time()) - days * 86400))
+        answered = {(a.get("task_id"), a.get("finding_id")) for a in self.finding_answers()}
+        rows: dict[tuple[str, str], dict] = {}
+        untagged = 0
+        for r in self.reviews():
+            if str(r.get("ts") or "") < cutoff:
+                continue
+            found = r.get("finding_list") or []
+            if not found:
+                untagged += r.get("verdict") == "changes_requested" and bool(r.get("findings"))
+                continue
+            for f in found:
+                if f.get("round") != 1:
+                    continue
+                key = (r.get("author") or "?", f.get("axis") or "(none)")
+                row = rows.setdefault(key, {"author": key[0], "axis": key[1],
+                                            "findings": 0, "answered": 0})
+                row["findings"] += 1
+                row["answered"] += (r.get("task_id"), f.get("id")) in answered
+        out = sorted(rows.values(), key=lambda x: (-x["findings"], x["author"], x["axis"]))
+        return {"days": days, "findings": sum(x["findings"] for x in out),
+                "answered": sum(x["answered"] for x in out), "untagged": untagged, "rows": out}
+
     def events(self, kind: str | None = None) -> list[dict]:
         """The event log, or one kind of event from it. Asking for one kind
         (other than tool calls) costs only what was appended since the last
@@ -509,9 +546,11 @@ class Record:
     def memories(self, agent: str) -> list[dict]:
         """One agent's memories as saved: [{name, description, content}],
         with what the provenance header says split out as "when", "why"
-        and "body". Raises LookupError for an agent not on the roster."""
+        and "body", and what the memory says about itself: "pinned",
+        "kind", "triggers". Raises LookupError for an agent not on the roster."""
         from . import memory as memory_lib
-        from . import memory_log
+        from . import memory_log, memory_meta
+        from . import triggers as triggers_lib
         store = memory_log.open_store(self.team_dir, agent)
         try:
             out = []
@@ -519,7 +558,10 @@ class Record:
                 content = store.read(e.name) or ""
                 when, why, body = memory_lib.extract_provenance(content)
                 out.append({"name": e.name, "description": e.description, "content": content,
-                            "when": when, "why": why or "", "body": body})
+                            "when": when, "why": why or "", "body": body,
+                            "pinned": memory_meta.pinned(content),
+                            "kind": memory_meta.kind(content),
+                            "triggers": triggers_lib.of(content)})
             return out
         finally:
             store.close()

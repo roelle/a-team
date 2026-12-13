@@ -20,7 +20,9 @@ repo it happened to be working in.
 import os
 import sys
 
-from . import memory_log, origin, scope, steer, trigger_learn, triggers
+from pathlib import Path
+
+from . import memory_log, memory_meta, origin, scope, steer, trigger_learn, triggers
 from .mcp_base import serve, string, tool
 from .memory import (MemoryStore, detect_conflicts, extract_provenance,
                      normalize_name, review_memories)
@@ -51,7 +53,17 @@ TOOLS = [
           "why": string("Why this was learned: the situation or trigger that produced "
                         "the lesson, so future sessions can judge if it is still true"),
           "when": string("When this was learned (timestamp, optional, defaults to now)"),
-          "triggers": string(TRIGGERS_ARG)},
+          "triggers": string(TRIGGERS_ARG),
+          "pinned": {"type": "boolean",
+                     "description": "Show this memory, short, on every wake, whatever the "
+                                    "message: for the few principles you must never lose "
+                                    "sight of (at most 5 pinned). Left out, it stays as it "
+                                    "is; false unpins it"},
+          "kind": {"type": "string", "enum": list(memory_meta.KINDS),
+                   "description": "principle: a rule for how you work, that applies even to "
+                                  "messages that share no words with it; detail (the "
+                                  "default): a fact, a recipe, a gotcha. Left out, it "
+                                  "stays as it is"}},
          ["name", "description", "content"]),
     tool("read_memory",
          "Read one of your memory files by name; lists available names on a miss.",
@@ -73,6 +85,18 @@ TOOLS = [
           "triggers": string(TRIGGERS_ARG + " Left out, the merged memory keeps "
                              "every trigger its sources had.")},
          ["names", "into", "description", "content"]),
+    tool("distill_memory",
+         "Move a memory that is reference material -- a recipe, a table, a "
+         "long how-to -- into a shared note, and keep a one-line pointer to it "
+         "as the memory. The note is where the team can read and edit it; the "
+         "memory stays short, so it no longer crowds out the lessons that "
+         "change how you work. The original is archived; the operator can "
+         "restore it. Adds to the note if it exists.",
+         {"name": string("The memory to move"),
+          "note_path": string("The note to move it to: a path under the shared directory "
+                              "(relative paths are taken from there), e.g. "
+                              "'wiki/recipes.md'")},
+         ["name", "note_path"]),
     tool("memory_index",
          "List everything you remember (name + one-line description each). "
          "Check this before claiming you don't know something.", {}),
@@ -99,8 +123,13 @@ def render_index(store: MemoryStore, team=None) -> str:
                 for t in written]
         trig += [f"{t} [learned]" for t in learned.get(name, []) if t not in written]
         return f" (before {'; '.join(trig)})" if trig else ""
+
+    def marks(name):
+        raw = store.read(name) or ""
+        return ((" [pinned]" if memory_meta.pinned(raw) else "")
+                + (" [principle]" if memory_meta.kind(raw) == "principle" else ""))
     return "# Memory index\n" + "\n".join(
-        f"- [{e.name}]{before(e.name)} {e.description}" for e in entries)
+        f"- [{e.name}]{marks(e.name)}{before(e.name)} {e.description}" for e in entries)
 
 
 def _with_triggers(store: MemoryStore, name: str, content: str, why: str,
@@ -128,6 +157,20 @@ def handlers(store: MemoryStore, team=None) -> dict:
                 triggers.of(store.read(name) or ""))
         except triggers.TriggerError as e:
             return f"[error: {e}]"
+        old = store.read(name) or ""
+        pin = memory_meta.parse_pin(a["pinned"]) if "pinned" in a and a["pinned"] is not None \
+            else memory_meta.pinned(a["content"]) or memory_meta.pinned(old)
+        kind = memory_meta.parse_kind(a.get("kind")) or (
+            memory_meta.kind(a["content"]) if memory_meta.kind(a["content"]) != "detail"
+            else memory_meta.kind(old))
+        if pin and not memory_meta.pinned(old):
+            others = [p["name"] for p in memory_meta.all_pinned(store) if p["name"] != name]
+            cap = memory_meta.pin_max(team) if team else memory_meta.PIN_MAX
+            if len(others) >= cap:
+                return (f"[error: you have {len(others)} pinned memories, the most you can "
+                        f"have ({', '.join(others)}); unpin one with save_memory(pinned=false) "
+                        f"first, or save this one unpinned]")
+        content = memory_meta.compose(content, pin, kind)
         a = {**a, "content": content}
         when = a.get("when")
 
@@ -148,7 +191,9 @@ def handlers(store: MemoryStore, team=None) -> dict:
                           **origin.stamp(team, store.agent))
         verb = "saved" if created else "updated"
         msg = f"[memory '{name}' {verb}]"
-        if trig:
+        if pin:
+            msg += "\n[pinned: shown, short, on every wake]"
+        elif trig:
             msg += (f"\n[it comes up before {'; '.join(trig)}, and is not loaded "
                     f"on a wake]")
             for t, n in triggers.crowded(team, store.agent, trig) if team else []:
@@ -206,6 +251,10 @@ def handlers(store: MemoryStore, team=None) -> dict:
                                              a.get("triggers"), list(dict.fromkeys(had)))
         except triggers.TriggerError as e:
             return f"[error: {e}]"
+        sources = [store.read(n) or "" for n in names]
+        content = memory_meta.compose(content, any(memory_meta.pinned(t) for t in sources),
+                                      "principle" if any(memory_meta.kind(t) == "principle"
+                                                         for t in sources) else "detail")
         for n in names:
             memory_log.archive(team, store.agent, n, describe(n), store.read(n) or "",
                                reason=f"merged into {into}", by=store.agent)
@@ -219,8 +268,56 @@ def handlers(store: MemoryStore, team=None) -> dict:
         return (f"[merged {', '.join(names)} into '{into}'; the sources are archived]\n"
                 f"Current memory index:\n{render_index(store, team)}")
 
+    def distill(a):
+        name = normalize_name(a.get("name") or "")
+        raw = store.read(name)
+        if raw is None:
+            return f"[error: no memory named {name!r}]"
+        note = str(a.get("note_path") or "").strip()
+        if not note:
+            return "[error: note_path is required]"
+        try:
+            path = Path(note).expanduser()
+            if not path.is_absolute():
+                path = scope.load().shared_dir() / path
+            path = path.resolve()
+        except Exception as e:
+            return f"[error: {note!r} is not a path: {e}]"
+        if path.suffix.lower() not in (".md", ".markdown", ".txt"):
+            return "[error: a note is a .md (or .txt) file]"
+        if team:
+            from . import policy
+            refused = policy.check_tool_policy(store.agent, "write_file",
+                                               {"file_path": str(path)}, team_dir=team)
+            if refused:
+                return refused
+        _, _, body = extract_provenance(raw)
+        body = memory_meta.strip(triggers.strip(body)).strip()
+        desc = describe(name)
+        section = f"## {name}\n\n{desc}\n\n{body}\n"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                with path.open("a", encoding="utf-8") as f:
+                    f.write("\n" + section)
+            else:
+                path.write_text(f"# {path.stem.replace('-', ' ').replace('_', ' ')}\n\n"
+                                + section, encoding="utf-8")
+        except OSError as e:
+            return f"[error: could not write {path}: {e}]"
+        memory_log.archive(team, store.agent, name, desc, raw,
+                           reason=f"distilled to {path}", by=store.agent)
+        pointer = triggers.with_triggers(
+            f"{desc}. The full text is in {path} (section '{name}'); read it there.",
+            triggers.of(raw))
+        store.save(name, desc, pointer, why=f"moved to {path}; the original is archived")
+        memory_log.record(team, store.agent, "distill", name, note=str(path),
+                          **origin.stamp(team, store.agent))
+        return (f"[moved '{name}' to {path}; the memory is now a pointer to it, and the "
+                f"original is archived]")
+
     return {"save_memory": save, "read_memory": read,
-            "delete_memory": delete, "merge_memories": merge,
+            "delete_memory": delete, "merge_memories": merge, "distill_memory": distill,
             "memory_index": lambda a: render_index(store, team),
             "review_memory": lambda a: review_memories(store)}
 

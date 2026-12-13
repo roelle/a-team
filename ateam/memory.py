@@ -141,6 +141,8 @@ def extract_provenance(text: str) -> tuple[str | None, str | None, str]:
                 continue
             if stripped.lower().startswith(("- triggers:", "triggers:")):
                 continue                # ateam.triggers reads it from the text
+            if stripped.lower().startswith(("- pinned:", "pinned:", "- kind:", "kind:")):
+                continue                # ateam.memory_meta reads them
             if not stripped:
                 continue
             in_header = False

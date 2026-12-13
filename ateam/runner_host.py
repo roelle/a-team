@@ -54,6 +54,26 @@ message was delivered. Not "when the file appears" and not delete-then-wait:
 a previous turn's line can land after the delete, and the runner would then
 schedule into an agent still working.
 
+## A reply the stop hook never reports
+
+Some hosts fire the stop hook only when every background command has
+ended. A model that started one (a run_command waiting on stdin), sent its
+final reply and stopped left the turn open until the timeout, which then
+cancelled it and redelivered its mail: seven false failures in two days on
+one team. The fix belongs in the host's hook; until then, "idle_finish"
+lets the runner see it:
+
+    "idle_finish": {"last_step": ["host", "last-step", "{conversation}"],
+                    "after": 120, "every": 15}
+
+`last_step` prints the conversation's latest step as JSON: {"kind":
+"reply"} for the model's final text, with "tool_calls" (a count or a list)
+if it made any. When the same final reply with no tool calls has been the
+latest step for `after` seconds and no signal line has come, the turn is
+taken as ended: `cancel` is sent to stop what was left running, and the
+turn is recorded with "ended_by": "idle_reply". The line the hook writes
+later for that turn is not counted as one of the host's own turns.
+
 ## Capabilities
 
 All False unless the configuration says otherwise, under "capabilities".
@@ -100,6 +120,12 @@ class HostRunner(Runner):
         # A host whose deliver command can carry the model for that turn says so.
         self.switches_model_in_conversation = bool(caps.get("switches_model_in_conversation", False))
         self.inbox_pull = bool(c.get("inbox_pull", False))
+        idle = c.get("idle_finish") or {}
+        self.idle_argv = list(idle.get("last_step") or []) if isinstance(idle, dict) else []
+        self.idle_after = float(idle.get("after", 120)) if isinstance(idle, dict) else 120.0
+        self.idle_every = float(idle.get("every", 15)) if isinstance(idle, dict) else 15.0
+        # Signal lines still to come for turns ended by idle_finish.
+        self._late: dict[str, int] = {}
         # A host that compacts its own conversations should not have them
         # reset: "distill_only" (see config.AUTO_CYCLE_MODE).
         self.auto_cycle_mode = c.get("auto_cycle_mode")
@@ -324,6 +350,17 @@ class HostRunner(Runner):
             # host's own UI. They are on the record as the host's, not ours.
             self._note_untracked(agent, conv, len(lines) - 1, after=handle["before"])
         if len(lines) <= handle["before"]:
+            if self.idle_argv and self._idle_reply(handle):
+                self._cancel(agent, conv)
+                self._late[conv] = self._late.get(conv, 0) + 1
+                try:
+                    self.observer.record_turn(agent=agent, conversation=conv,
+                                              duration_s=time.time() - handle["started"],
+                                              model=self.model_for(agent) or None,
+                                              ended_by="idle_reply", **self.meta_for(agent))
+                except Exception:
+                    pass
+                return ""
             if time.time() - handle["started"] < handle.get("timeout", self.timeout):
                 return None
             # Cancel on timeout: a turn that outlives its clock kept executing
@@ -374,16 +411,61 @@ class HostRunner(Runner):
         started_by "host".
         """
         seen = self._watermark(conv, count) if after is None else after
+        late = min(self._late.get(conv, 0), max(0, count - seen))
+        if late:                    # a turn idle_finish already ended, reported late
+            self._late[conv] -= late
+            seen += late
+        lines = self._lines(self.signal_path(conv)) if count > seen else []
         for i in range(seen, count):
+            # What the hook said of the turn, so a turn in the host's own
+            # UI still says how full the context is (memory triggers and
+            # the memory nudge read it).
+            said = {}
+            try:
+                doc = json.loads(lines[i]) if i < len(lines) else None
+                if isinstance(doc, dict):
+                    said = {k: doc[k] for k in ("input_tokens", "output_tokens",
+                                                "cache_read_tokens", "total_tokens",
+                                                "context_tokens", "model")
+                            if doc.get(k) is not None}
+            except ValueError:
+                pass
             try:
                 self.observer.record_turn(agent=agent, conversation=conv,
                                           duration_s=None, started_by="host",
-                                          signal_line=i + 1)
+                                          signal_line=i + 1, **said)
             except Exception:
                 pass
         if count > self._seen.get(conv, 0):
             self._seen[conv] = count
             self._save_seen()
+
+    def _idle_reply(self, handle: dict) -> bool:
+        """Whether the turn has sat on a final reply with no tool calls for
+        idle_after seconds (see "A reply the stop hook never reports")."""
+        now = time.time()
+        if now - handle.get("idle_checked", 0) < self.idle_every:
+            return False
+        handle["idle_checked"] = now
+        try:
+            out = subprocess.run(self._fill(self.idle_argv, agent=handle["agent"],
+                                            conversation=handle["conversation"]),
+                                 capture_output=True, text=True, timeout=self.start_timeout,
+                                 env=self._env(handle["agent"]))
+            step = json.loads(out.stdout.strip() or "null")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return False
+        calls = step.get("tool_calls") if isinstance(step, dict) else None
+        final = (isinstance(step, dict) and step.get("kind") == "reply"
+                 and not (len(calls) if isinstance(calls, list) else calls))
+        if not final:
+            handle.pop("idle_since", None)
+            return False
+        mark = json.dumps(step, sort_keys=True)
+        if handle.get("idle_step") != mark:
+            handle["idle_step"], handle["idle_since"] = mark, now
+            return False
+        return now - handle["idle_since"] >= self.idle_after
 
     def _record_failure(self, agent, conv, err, handle):
         try:

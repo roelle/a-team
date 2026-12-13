@@ -697,21 +697,41 @@ def memories(team_dir, agent: str) -> list[dict]:
 
 
 def save_memory(team_dir, agent: str, name: str, content: str, description: str = "",
-                by: str = "user") -> dict:
+                by: str = "user", pinned: bool | None = None, kind: str | None = None) -> dict:
     """Write one of an agent's memories, as the operator. The agent reads it
-    as its own; `why` records who wrote it."""
+    as its own; `why` records who wrote it. What the memory says about
+    itself -- its triggers, whether it is pinned, its kind -- is kept unless
+    the content says otherwise or `pinned` / `kind` are given: the editor
+    shows the lesson, and saving it had dropped its triggers."""
     _guard()
     from . import memory as memory_lib
+    from . import memory_meta, triggers
     try:
         key = memory_lib.normalize_name(name)
     except Exception as e:
         raise OperatorError(str(e)) from None
     if not (content or "").strip():
         raise OperatorError("a memory needs content")
+    if kind is not None and memory_meta.parse_kind(kind) is None:
+        raise OperatorError(f"kind is {' or '.join(memory_meta.KINDS)}")
     from . import memory_log
     store = _memory_store(team_dir, agent)
     try:
-        new = store.save(key, (description or "").strip() or key, content,
+        old = store.read(key) or ""
+        pin = bool(pinned) if pinned is not None else (
+            memory_meta.pinned(content) or memory_meta.pinned(old))
+        k = memory_meta.parse_kind(kind) or (
+            memory_meta.kind(content) if memory_meta.kind(content) != "detail"
+            else memory_meta.kind(old))
+        if pin and not memory_meta.pinned(old):
+            others = [p["name"] for p in memory_meta.all_pinned(store) if p["name"] != key]
+            if len(others) >= memory_meta.pin_max(team_dir):
+                raise OperatorError(f"{agent} has {len(others)} pinned memories, the most it "
+                                    f"may have ({', '.join(others)}); unpin one first")
+        body = memory_lib.extract_provenance(content)[2]
+        trig = triggers.of(content) or triggers.of(old)
+        text = memory_meta.compose(triggers.with_triggers(body, trig), pin, k)
+        new = store.save(key, (description or "").strip() or key, text,
                          why=f"written by the operator ({by})")
     finally:
         store.close()

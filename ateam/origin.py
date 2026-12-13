@@ -38,11 +38,11 @@ LOCAL = frozenset("""
     view_file edit_file create_file find_file search_directory list_directory
     invoke_subagent
     broadcast check_inbox list_channels list_retros list_reviews list_teammates
-    post_to_channel record_retro record_review send_to_teammate team_status
+    post_to_channel record_retro record_review answer_finding send_to_teammate team_status
     start_team stop_team roster_add roster_remove grant_workspace revoke_workspace
     claim_task complete_task create_task list_tasks update_task
     my_activity my_capabilities whoami
-    save_memory read_memory delete_memory merge_memories memory_index review_memory
+    save_memory read_memory delete_memory merge_memories distill_memory memory_index review_memory
     """.split())
 SHELLS = frozenset(("Bash", "run_command"))
 #: A command word, not the same word as an argument to grep.

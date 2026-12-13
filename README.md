@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -828,8 +828,22 @@ tells the two apart in `ATEAM_STOP_IDLE_KEY`. It creates each conversation
 with a content-free primer and registers the id *before* delivering the brief,
 so no turn ever runs unattributed, and it cancels a turn that outlives its
 timeout. Turns the operator takes in the host's own UI are recorded too,
-marked `started_by: host`, since the stop hook sees every turn end.
-`evals/test_runner_host.py` drives it against a fake host.
+marked `started_by: host` and carrying the token counts the stop hook wrote
+(`context_tokens` among them, which memory triggers and the memory nudge
+read), since the stop hook sees every turn end. Some hosts fire the stop
+hook only once every background command has ended, so a model that left one
+running (a `run_command` waiting on stdin), replied and stopped left the
+turn open until its timeout cancelled it and redelivered its mail. The
+runner config's `"idle_finish": {"last_step": [...], "after": 120,
+"every": 15}` is the fallback: `last_step` is an argv (with
+`{conversation}`) that prints the conversation's latest step as JSON
+(`{"kind": "reply"}`, with `tool_calls` if it made any); when the same
+final reply with no tool calls has been the latest step for `after`
+seconds with no stop-hook line, the turn ends, `cancel` stops what was
+left running, and the turn is recorded with `ended_by: idle_reply`. Off
+unless configured; the real fix is in the host's hook.
+`evals/test_runner_host.py` and `evals/test_upstream_host_turns.py` drive
+it against a fake host.
 
 **Turns run concurrently.** The supervisor dispatches with the runner's
 `begin()`/`poll()` and reaps turns as they end, so four agents with mail take
@@ -896,6 +910,19 @@ is running to deliver it — never "delivered", which a manager once read as
 received and waited on eleven times in seven minutes. `list_retros` reads
 back what `record_retro` wrote.
 
+**A review's findings are a list.** `record_review(..., finding_list=[{id,
+text, axis, severity, round}])` records each defect on its own (`id`
+defaults to `F1`, `F2`..., `round` to one more than the earlier reviews of
+the same task); the text summary is still written to `findings`, and a
+plain `findings` string still works, as an untagged review. The author of
+the work answers one with `answer_finding(task_id, finding_id, why,
+change)`, kept in `finding_answers.jsonl`, and `list_reviews` shows every
+finding with its round, axis, severity and answer. `Record.review_defects()`
+counts a week's round-1 findings by author and axis, with how many were
+answered and how many reviews were untagged. On one team, 63% of 177
+findings over two weeks saved no durable lesson, and a format written by
+hand into the findings string was checked by nothing.
+
 Runaway protection: a hop budget bounds one stimulus (`--max-hops`, default 32)
 so agents can't ping-pong your token budget away, and an agent that fails is
 logged and skipped rather than stopping the team. Both are tested. In a
@@ -950,6 +977,21 @@ with `save_memory` before the conversation is compacted or cycled.
 Auto-cycle distills at its own, higher threshold; this asks earlier, while
 the agent still knows what was hard. Who has been asked is kept in
 `memory_nudges.json`, so a restart does not ask again.
+
+Pinned memories come before either, on every wake, whether recall is on
+or not; see "Recall" below.
+
+**A turn the operator starts in the host** -- typing into the agent's own
+pane on agy or another host whose hooks point at `python -m
+ateam.hook_step` -- is no wake, so neither note reached it, and one team
+kept a hook of its own to say the same. The `model` hook, for a team agent
+with no supervised turn in flight, adds `"direct_reminder": "Answer me
+here, and say which branch you are on."` once at the start of each such
+turn, that is the first model call after `direct_reminder_gap` seconds
+(default 60) with no model or tool step by that agent, and the
+`memory_nudge_tokens` nudge once each time the context passes the limit,
+armed again when it falls back below. Both keys are set like the two
+above, at the top level or per agent. State is `direct_turns.json`.
 
 ### What is waiting on you
 
@@ -1299,7 +1341,8 @@ rule, which evals confirm agents follow unprompted.
 ## Memory over MCP (swappable storage)
 
 `ateam/mcp_memory.py` is a zero-dependency MCP stdio server exposing memory as
-`save_memory` / `read_memory` / `delete_memory` / `memory_index`. `--mcp` on
+`save_memory` / `read_memory` / `delete_memory` / `merge_memories` /
+`distill_memory` / `memory_index` / `review_memory`. `--mcp` on
 `ateam.sdk_cli` routes memory through it instead of in-process callables —
 same files, same evals (6/6 verified).
 
@@ -1359,8 +1402,17 @@ now look after them:
 - **Review.** A memory review is a turn in which an agent goes over its own
   memories with that history, and with `review_memory`'s flags. It merges
   what overlaps (`merge_memories`, which keeps the sources' history), rewrites
-  what is stale and deletes what is dead. Nothing is destroyed: deleted and
-  merged memories go to `<team_dir>/memory_archive/<agent>/`, and
+  what is stale and deletes what is dead. Reference material -- a recipe, a
+  table, a long how-to -- belongs in a shared note the team can read, not
+  in memory, where it crowds out the lessons that change how the agent
+  works (one team had 2,420 saves against 8 deletes): the review prompt
+  names the memories that read like it (a table, 10 or more steps, a long
+  code listing, more than 2,500 characters), and `distill_memory(name,
+  note_path)` moves one to a note under the shared directory (a section is
+  added if the note exists; a path where the agent may not write is
+  refused), leaving a one-line pointer that keeps the memory's triggers.
+  Nothing is destroyed: deleted, merged and distilled memories go to
+  `<team_dir>/memory_archive/<agent>/`, and
   `actions.restore_memory` puts one back. The daemon queues a review when an
   agent first has 10 memories, when it passes 25, 50, 100, 200, 400 or 800,
   and weekly after that if anything changed. The review runs between that
@@ -1421,6 +1473,29 @@ Check sample size and variance before calling a winner. ...
 - **Off by default.** Turn it on in the roster with `"memory_recall": true`,
   or with an object that overrides the defaults in `recall.DEFAULTS`, e.g.
   `{"candidates": 30, "max": 2}`.
+- **Pinned memories skip the judge.** The judge is told to choose none
+  unless one clearly applies, and a team's core principles were what it
+  filtered out: in one agent's hour of writing documents, 5 of 6 wakes
+  showed nothing, with both of its memories on how to communicate in the
+  pool every time. `save_memory(pinned=true)` (or the **Pinned** box in
+  Admin → Memories) puts a memory on every wake, short (about 300
+  characters, with `read_memory` for the rest), ahead of what recall
+  picks and whether recall is on or not; it leaves judged recall, and
+  `memory_index` marks it `[pinned]`. At most `memory_pinned_max` per
+  agent (a roster key, default 5), or it becomes the brief nobody reads;
+  the next is refused. `pinned=false` unpins; a save that says nothing
+  keeps it.
+- **Principles are judged apart.** A rule for how the agent works
+  ("answer the operator in the thread they wrote in") applies to messages
+  that share no words with it, and a judge tuned against decoys turned it
+  away. `save_memory(kind="principle")` (or **Kind** in the Admin editor;
+  `detail` is the default) marks one. Every principle is a candidate (up
+  to `principle_candidates`, 20), judged with its own prompt -- a
+  principle applies when the situation it is about is the situation here
+  -- under its own count, `max_principles` (2), shown ahead of the
+  details; `principle_judge` names a stronger model for that judge alone.
+  All three go under `memory_recall`. The `recall` event records them as
+  `principles`, and `memory_index` marks them `[principle]`.
 - **With `GEMINI_API_KEY`** in the supervisor's environment, candidates come
   from embeddings (`gemini-embedding-2`, 768 dimensions) and a Flash model
   judges them, over the REST API. That costs about a fifth of a cent and a
@@ -2339,7 +2414,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"
 python -m ateam.supervisor --version
 ```
 

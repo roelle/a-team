@@ -117,6 +117,14 @@ TOOLS = [
           "verdict": string("Verdict: 'approved' or 'changes_requested'"),
           "proof_file": string("Path to a test file containing executable assertions"),
           "findings": string("Observations, defect analysis, or behavior notes"),
+          "finding_list": {"type": "array", "description":
+                           "The defects found, one entry each, so the author can answer "
+                           "each one (answer_finding) and the team can count them: "
+                           "{id, text, axis, severity, round}. id defaults to F1, F2...; "
+                           "axis is what kind of defect (e.g. correctness, comms, "
+                           "scope); round is which review of this work it is (default: "
+                           "counted from the earlier reviews of the same task)",
+                           "items": {"type": "object"}},
           "task_id": string("The task this review verifies, if it has one; a task "
                             "that requires_review closes only on an approved "
                             "review naming it"),
@@ -130,6 +138,15 @@ TOOLS = [
                        "false, why}. Every quote is checked against the file.",
                        "items": {"type": "object"}}},
          ["what", "author", "verdict"]),
+    tool("answer_finding",
+         "Answer one finding of a review of your work: why it happened, and "
+         "what you changed (or why you changed nothing). The answer is kept "
+         "with the review and shown by list_reviews.",
+         {"task_id": string("The task the review names"),
+          "finding_id": string("The finding's id, as list_reviews shows it (F1, F2...)"),
+          "why": string("Why it happened"),
+          "change": string("What you changed, or why nothing")},
+         ["task_id", "finding_id", "why"]),
     tool("list_reviews",
          "List durable verification reviews recorded for this team, newest "
          "first. A long history is cut short with a count of what was left "
@@ -482,6 +499,10 @@ def _record_review(t: Transport, a: dict) -> str:
     verdict = a.get("verdict", "")
     if verdict not in ("approved", "changes_requested"):
         return f"[error: verdict must be 'approved' or 'changes_requested', got {verdict!r}]"
+    found = _finding_list(t, a)
+    if isinstance(found, str):
+        return found
+    a = {**a, "_finding_list": found}
 
     # A document is reviewed against what was asked for, not by a test: each
     # requirement is matched to a passage the reviewer quotes from the
@@ -591,8 +612,10 @@ def _record_review(t: Transport, a: dict) -> str:
         "verdict": verdict,
         "proof_file": proof_file,
         "cases_tried": cases_summary,
-        "findings": findings_str,
+        "findings": findings_str or _findings_text(a.get("_finding_list")),
     }
+    if a.get("_finding_list"):
+        entry["finding_list"] = a["_finding_list"]
     with rev_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
 
@@ -607,6 +630,84 @@ def _record_review(t: Transport, a: dict) -> str:
     told_note = f" [{', '.join(told)} notified]" if told else ""
     return (f"[review recorded: {verdict} for '{what}' with proof "
             f"{proof_file}]{caveat}{told_note}")
+
+
+def _finding_list(t: Transport, a: dict):
+    """The review's structured findings, checked: [{id, round, axis,
+    severity, text}], None for none, or an error to return.
+
+    Findings were one string; a team wrote "F<n> [R1|comms|BLK] + WHY" by
+    hand into it, and nothing checked it, answered it or counted it. A
+    plain string still works: the review is just untagged."""
+    raw = a.get("finding_list")
+    if raw is None and isinstance(a.get("findings"), list):
+        raw = a["findings"]
+    if raw is None or raw == []:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(f, dict) for f in raw):
+        return "[error: finding_list is a list of {id, text, axis, severity, round}]"
+    task_id = str(a.get("task_id") or "").strip()
+    what = str(a.get("what") or "").strip()
+    earlier = sum(1 for r in _read_reviews(t)
+                  if (task_id and r.get("task_id") == task_id)
+                  or (not task_id and r.get("what") == what))
+    out, ids = [], set()
+    for n, f in enumerate(raw, 1):
+        text = str(f.get("text") or "").strip()
+        if not text:
+            return f"[error: finding {n} has no text]"
+        fid = str(f.get("id") or f"F{n}").strip()
+        if fid in ids:
+            return f"[error: two findings have the id {fid}]"
+        ids.add(fid)
+        rnd = f.get("round", earlier + 1)
+        if not isinstance(rnd, int) or isinstance(rnd, bool) or rnd < 1:
+            return f"[error: finding {fid}: round is a whole number from 1]"
+        out.append({"id": fid, "round": rnd, "axis": str(f.get("axis") or "").strip() or None,
+                    "severity": str(f.get("severity") or "").strip() or None, "text": text})
+    return out
+
+
+def _findings_text(found) -> str:
+    return "; ".join(f"{f['id']}" + (f" [{f['axis']}]" if f.get("axis") else "") + f" {f['text']}"
+                     for f in found or [])
+
+
+def _read_reviews(t: Transport) -> list[dict]:
+    try:
+        return [json.loads(l) for l in _reviews_path(t).read_text(encoding="utf-8").splitlines()
+                if l.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+ANSWERS = "finding_answers.jsonl"
+
+
+def _answer_finding(t: Transport, a: dict) -> str:
+    task_id = str(a.get("task_id") or "").strip()
+    fid = str(a.get("finding_id") or "").strip()
+    why = str(a.get("why") or "").strip()
+    if not (task_id and fid and why):
+        return "[error: task_id, finding_id and why are required]"
+    review = next((r for r in reversed(_read_reviews(t)) if r.get("task_id") == task_id
+                   and any(f.get("id") == fid for f in r.get("finding_list") or [])), None)
+    if review is None:
+        known = sorted({f.get("id") for r in _read_reviews(t) if r.get("task_id") == task_id
+                        for f in r.get("finding_list") or []})
+        return (f"[error: no review of task {task_id} has a finding {fid!r}"
+                + (f"; its findings: {', '.join(known)}" if known else
+                   "; its reviews have no listed findings") + "]")
+    if t.me not in (review.get("author"), "user"):
+        return (f"[error: {fid} is a finding on {review.get('author')}'s work; the author "
+                f"answers it]")
+    row = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "task_id": task_id, "finding_id": fid,
+           "review_ts": review.get("ts"), "by": t.me, "why": why,
+           "change": str(a.get("change") or "").strip()}
+    path = _team_dir(t) / ANSWERS
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+    return f"[answered {fid} of the review of task {task_id}]"
 
 
 def _notify_review(t: Transport, entry: dict) -> list[str]:
@@ -797,8 +898,11 @@ def _write_fit_review(t: Transport, a: dict, team_dir: Path, author: str,
         "proof_file": None, "deliverable": fit["deliverable"], "criteria": fit["criteria"],
         "cases_tried": f"{sum(1 for c in fit['criteria'] if c['met'])} of "
                        f"{len(fit['criteria'])} requirements matched to quoted passages",
-        "findings": findings.strip() if isinstance(findings, str) else str(findings),
+        "findings": (findings.strip() if isinstance(findings, str) else str(findings))
+                    or _findings_text(a.get("_finding_list")),
     }
+    if a.get("_finding_list"):
+        entry["finding_list"] = a["_finding_list"]
     path = _reviews_path(t)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
@@ -873,6 +977,17 @@ def _list_reviews(t: Transport, task_id: str = "") -> str:
     if not reviews:
         return "[no reviews recorded]"
 
+    answers = {}
+    try:
+        for line in (_team_dir(t) / ANSWERS).read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            answers[(row.get("task_id"), row.get("finding_id"))] = row
+    except OSError:
+        pass
+
     # Newest first: the file only grows, and the recent ones are the ones
     # being asked about.
     blocks = []
@@ -895,7 +1010,17 @@ def _list_reviews(t: Transport, task_id: str = "") -> str:
                 lines.append(f"  * {c}")
         elif cases:
             lines.append(f"  Cases tried: {cases}")
-        if findings:
+        if r.get("finding_list"):
+            lines.append("  Findings:")
+            for f in r["finding_list"]:
+                tag = ", ".join(x for x in (f"round {f.get('round')}", f.get("axis"),
+                                            f.get("severity")) if x)
+                lines.append(f"  * {f.get('id')} [{tag}] {f.get('text')}")
+                ans = answers.get((r.get("task_id"), f.get("id")))
+                if ans:
+                    lines.append(f"    answered by {ans['by']}: {ans['why']}"
+                                 + (f" -- changed: {ans['change']}" if ans.get("change") else ""))
+        elif findings:
             lines.append(f"  Findings: {findings}")
         blocks.append("\n".join(lines))
     text, _ = fit(blocks, "[{n} older reviews not shown; pass task_id to narrow]",
@@ -1007,6 +1132,7 @@ def main(transport: Transport, admin: bool = False):
         "list_teammates": lambda a: _list_teammates(transport),
         "record_review": lambda a: _record_review(transport, a),
         "list_reviews": lambda a: _list_reviews(transport, str(a.get("task_id") or "").strip()),
+        "answer_finding": lambda a: _answer_finding(transport, a),
         "record_retro": lambda a: _record_retro(transport, a),
         "list_retros": lambda a: _list_retros(transport),
     }

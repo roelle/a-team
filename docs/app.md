@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.26.0"
 a-team
 ```
 
@@ -113,14 +113,22 @@ The **Admin** page has four tabs:
 - **Memories**: each agent's memories with their history: how long each has
   been known, how often it was rewritten, how often the agent read it back.
   Sort by least read or oldest, or show only those never read. Write and
-  delete memories, restore from the archive anything deleted or merged away,
-  see recent memory reviews, and **Review now** to queue one. A review is a
-  turn in which the agent merges, rewrites and deletes its own memories. It
-  also runs on its own at milestones and weekly, between the agent's turns.
-  Each memory says whose mail its turn was answering, and **read outside**
-  names any web page, download or unknown tool in the conversation when it was
-  saved. That mark stays through the agent's own edits; saving the memory
-  yourself clears it.
+  delete memories, restore from the archive anything deleted, merged or
+  distilled away, see recent memory reviews, and **Review now** to queue
+  one. A review is a turn in which the agent merges, rewrites and deletes
+  its own memories, and moves reference material (recipes, tables) out to
+  a shared note. It also runs on its own at milestones and weekly, between
+  the agent's turns. The editor has **Pinned**, which puts the memory,
+  short, on every one of the agent's wakes whatever the message (📌 on the
+  card; at most 5 per agent, the roster's `memory_pinned_max`), and
+  **Kind**: `detail` (a fact, a recipe, a gotcha) or `principle` (a rule
+  for how the agent works, which recall judges on its own bar and shows
+  as a tag on the card). A memory's triggers, the calls it comes up
+  before, are named under the content and kept when you save; the editor
+  used to drop them. Each memory says whose mail its turn was answering,
+  and **read outside** names any web page, download or unknown tool in
+  the conversation when it was saved. That mark stays through the agent's
+  own edits; saving the memory yourself clears it.
 - **Update & restart**: the versions running, a check for updates, a
   Restart per team, and **Update & restart everything**. That updates
   a-team where it is installed (a checkout fast-forwards,
