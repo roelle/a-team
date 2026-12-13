@@ -468,8 +468,14 @@ def test_an_agent_is_offered_only_what_it_may_call(team, api):
     builtin = {n for n in names if not n.startswith("mcp__")}
     assert builtin <= set(BUILT_IN), f"sent on every request and refused if called: {builtin - set(BUILT_IN)}"
     assert {"Bash", "Read", "Write", "Edit", "Grep", "Glob"} <= builtin
-    mine = sum(len(json.dumps(t)) for t in req["tools"])
-    assert mine < 45_000, f"tool definitions have grown to {mine} characters on every request"
+    ateam_tools = [t for t in req["tools"]
+                   if t.get("name", "").startswith("mcp__ateam_")]
+    ateam_size = sum(len(json.dumps(t)) for t in ateam_tools)
+    assert ateam_tools, "no mcp__ateam_* tools in the request — mounts broken?"
+    assert ateam_size < 26_000, (
+        f"a-team tool definitions grew to {ateam_size} chars"
+        f" (measured 25,500 chars on claude-agent-sdk 0.2.x);"
+        f" check the most recent change to ateam/server_*.py")
 
 
 
