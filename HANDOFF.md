@@ -129,6 +129,30 @@ exactly like a team that never reviews. It now resolves an interpreter that
 can actually import pytest, and says plainly that the gate did not run when
 none can be found, recording nothing. `ATEAM_PROOF_PYTHON` is the override.
 
+**Every behaviour change ships with a test that fails on the old code.**
+Stash the source change, run the new test, watch it fail, restore it. It
+matters here more than in most repositories because the failure this project
+exists to catch — a representation standing in for the thing — is what a
+test that only exercises the new code on the new code looks like. The new
+test is the one place you can look at the old behaviour and the new side by
+side; a test written after the fix, run only against the fix, cannot.
+The suite is gated on its real exit code, never on output piped through
+`tail`: a release once shipped with a failing test because the pipe hid it.
+
+**Findings carry their own data, because the prose about them was not
+checked by anything.** Reviews used to record defects as one free-text
+`findings` string. A team hand-wrote an `F<n> [R1|comms|BLK] + WHY`
+convention into that string and it was enforced by no code; on that team 63%
+of 177 findings over two weeks saved no durable lesson. `record_review` now
+takes `finding_list`, one `{id, text, axis, severity, round}` per defect,
+with ids `F1`, `F2`... and a round counted from the earlier reviews of the
+same task. `answer_finding` lets the author answer each one, and
+`Record.review_defects(days=7)` counts round-1 findings by author and axis.
+The text summary is still written for older readers, and a plain string
+still works (the review is "untagged", and the count says how many). If you
+add a kind of defect, give it a field the gate can count; a convention in a
+string is a wish.
+
 **What the team ran is recorded where the team cannot reach it —
 on a runner that supports it.** The pre-tool-call hook appends every command
 to an audit log outside all agent workspaces (`ATEAM_AUDIT_LOG`). Grading,
@@ -205,6 +229,24 @@ winners in every trial. Decisions on shared records now happen under
 `ateam/filelock.py`. **If you add a read-then-write on any file in the team
 directory, take that lock; appending alone does not need it, deciding does.**
 
+**A duty is a task with `every`, and the sweep keeps it — not the agent.**
+Some work never finishes: sweeping the user's email, watching a dashboard
+where push is not possible. The reminder above fires once and the agent
+re-arms it, which ended a duty silently on any failed turn, any agent that
+closed the task when a pass was done, and any supervisor that was down when
+the reminder came due: nobody heard about the miss, and no record said it
+should have run. A task with `every` (`ateam/duties.py`) is a standing duty
+on a schedule the sweep keeps: a duration (`30m`, under 5 minutes is refused
+as a loop — use `until` for that) or a time of day (`weekdays 17:30`) with a
+stored IANA zone. The sweep delivers each run to the owner as the reminder
+and sets the next run from the schedule itself, whatever became of the last;
+the agent never re-arms anything. `complete_task` on a duty records the run
+and leaves it open. Missed runs are recorded on the task and reported with
+the next one ("your last run, due ..., was never marked done"), and Waiting
+on you says "<owner>'s duty is behind" on two misses in a row or a run
+overdue by a period. **A repeating thing the agent has to remember to
+restart is the reminder mistake again; the schedule lives on the record.**
+
 **Role policy is one function, asked from three places.** `tools_off` was
 enforced in exactly one of them, the SDK runner; everywhere else the roster
 entry was a description, and on a host runtime the manager had every native
@@ -228,6 +270,18 @@ is a second policy language beside the first. What generalised went in:
 `tools_off` now sees through a generic MCP-call tool, and `refuse_paths`
 covers shell commands that name the path.
 
+**A model is a harness, not a model.** a-team drives whatever agent harness
+the operator has — the Antigravity SDK, Claude Code, Codex's app-server, and
+OpenCode or any other harness that speaks ACP (`ateam/runner_acp.py`,
+`ateam/runner_codex.py`). When someone asks for a new model, the question is
+which harness runs it, and a new harness is a `Runner` (the contract in
+`ateam/runner.py`: `begin`/`poll`, `records_calls`, `supports_*` flags). The
+runners disagree about what they can see and enforce — call recording, the
+audit hook, schema-level capability scoping, containment — and each says so in
+its flags, because a capability a runner does not have must read as absent
+to the agents above it and to the operator, not as a promise. Do not add a
+model by name; add the harness that carries it.
+
 **Channels exist to save wakes, not to add them.** A post is copied to every
 member, but only a mentioned member's copy wakes them (`Message.quiet`); the
 rest wait and arrive with whatever wakes that agent next. The supervisor's
@@ -235,6 +289,15 @@ waking check is `m.wakes`, which is the kind's rule unless the copy is quiet.
 The record (`ateam.record`) and the operator's actions (`ateam.actions`)
 are the whole interface a client needs; a UI that reaches past them is
 depending on a file format, and should not.
+
+The app is the proof of that seam. Since 4.24.0 it reads a team only through
+`ateam.record` and changes it only through `ateam.actions`, otherwise using
+`roster`, `channels`, `scope`, `starter` and `update`, none of their private
+names, and naming none of a team's own files; `evals/chat/test_app_boundary.py`
+enforces all of it. **Capability the app needs that is not UI goes into core
+first**, and the boundary means a future split is moving a directory. When
+you are tempted to read a team file from the app, you are about to break
+this; put the read in `Record` instead.
 
 **A daemon that runs for days fails in ways a one-shot run never shows.**
 Under `inbox_pull` a turn that pulled its mail and then hit a 503 before
@@ -248,6 +311,31 @@ one network blip would wipe every agent's context). Escalations are kept on
 disk, so a restart does not fire them again. Deliberately not done: one
 global cooldown across all alarms, which would hide a second agent's failure
 behind the first's.
+
+The same rule keeps being rediscovered one layer down. A full disk raised
+`OSError` out of the dispatch loop and killed the daemon; `--daemon` now
+makes a failed log write a counted, reported drop rather than an exit. A
+turn that spent its whole clock being refused 503s read as a slow agent, so
+`fallback_models` never fired; a timeout after two or more capacity refusals
+is now said to be a capacity failure and fails over. A background thread
+rewrites the supervisor heartbeat (`supervisor.json`, with `busy` saying what
+it waits on) during a distill, retro or memory review that runs in the
+supervisor's own thread, so a long wait does not read as "no supervisor".
+**Every long-lived path you add needs the failure a one-shot would hide:
+write it as a counted, reported event, not an exception and not a silent
+retry.**
+
+The log is the busiest path here and it has a second consequence: the
+supervisor reads what was appended, not the whole log, on every pass
+(`ateam/logtail.py`; `FileObserver.events(kind)` and `Observer.calls` cost
+what was appended). A turn's tool calls are kept short in the log — the start
+and end of a result (1,000 chars by default), a note saying how much was
+left out — because nothing read more than Activity's 600. What is worked out
+from turns is recomputed only when a turn is recorded, and the app parses
+`events.jsonl` once and then only the tail. **When you add a reader of
+`events.jsonl`, read the tail; do not parse the file from the start on
+every pass.** (`ATEAM_TOOL_RESULT_LOG_CHARS` and siblings change the limits;
+logs already written are left as they are.)
 
 Model choice is the operator's, by hand (`ateam.models`): an override per
 agent or for everyone, with an expiry, applied by the supervisor as a cycle
@@ -343,7 +431,29 @@ written somewhere that was never read back. Here, `save_memory` updates the
 index *and returns the refreshed index in the tool result*, and distillation
 on quit/cycle pushes unsaved learnings into the same files that boot loads.
 If you swap the memory store (the seam exists), preserve that property; the
-contract suite checks it.
+contract suite checks it. `distill_memory` moves a memory that is reference
+material (a recipe, a table, a long how-to) into a shared note and leaves a
+one-line pointer with its triggers — the memory stays short so it does not
+crowd out the lessons that change behaviour, and the original is archived,
+not lost.
+
+**A memory is shown before the call it is about, not on every wake.** Load
+everything on every wake and recall drowns; load nothing and the lesson is
+not there when it matters. A memory may name the calls it is about
+(`triggers`, written like permission rules — `Bash(git push)`,
+`send_to_teammate(user)`), and it comes up before those calls
+instead. The first matching call is held and the agent gets what it has on
+that call; the second goes through. The same mechanism runs on every runner
+that can stop a call and is a note at the next step where it cannot, which is
+why it declares where it holds rather than assuming it always does. Which
+memory comes up before which call is itself learned (`ateam/trigger_learn.py`)
+and judged by what happened after: a trigger whose record decays below
+`show_above` stops being shown, and the same evidence brings it back.
+**Match the call's shape, not its words** — a trigger on the words of a post
+matched every post saying "review" (43.5% were not reviews), and a trigger on
+a bare tool fanning out to 78 memories in one hold is why `max_memories` and
+the exactness ranking exist. A principle that applies with no words in common
+is `kind: "principle"`, judged separately, not a trigger.
 
 **A lesson only counts when it names an action a gate could check.** "Grep
 the tests for mocks and fail if found" changed an agent's behaviour the next
@@ -351,6 +461,18 @@ day. "Inspect ground truth before writing" did not, ever. When a retro
 produces a learning, convert it into either a removed capability or a check
 that can fail, and treat the prose version as not yet done. Behaviour is
 measurable; learning is academic.
+
+**Watch how the team talks to the operator, and let that be measured too.**
+An agent writing to the operator makes a guess about how they will react
+(`predicted`, one line kept on the bus record and never shown), and the
+operator's reply is paired with it (`predictions.jsonl`). Someone other than
+the author marks it hit or miss — a `judge` model, else the `reviewer` agent,
+else any teammate with `mark_prediction` — and each miss becomes a memory
+lesson for the author. This measures whether agents get better at modelling
+the operator from normal work; it is not an eval. Two consequences worth
+keeping: the marker is never the author, or it is self-grading again, and
+the prediction is not in the message, or the operator starts answering the
+guess.
 
 **Talk to the team; don't forensically read its files.** The manager exists
 to answer "what is the team doing?" truthfully from the record. Asking her
@@ -436,7 +558,23 @@ you measure anything.**
   Confirm with `print(module.__file__)` rather than by reasoning about paths.
 - The cost display is an estimate from a pricing table in
   `ateam/config.py`; it has never matched the real balance. Reconcile
-  against your billing page, not the display.
+  against your billing page, not the display. The same table feeds the
+  per-model `cost` on a runner's model listing (`ateam/quota.py` keeps how
+  much is left and the credit balance a harness reports), so the picker's
+  numbers inherit the estimate's error, not a measured one.
+- **An exhausted context is a real failure, not a limit to discover by
+  matching.** The memory nudge (`memory_nudge_tokens`) and memory triggers
+  decide when to act from an agent's context size, and the size is kept per
+  agent as each turn is recorded (`triggers/<agent>.context.json`), not read
+  from the end of `events.jsonl` — that was five minutes of events on a
+  sixteen-agent team, so half the agents had no turn in it and neither ever
+  fired, silently. When you need "how full is this agent's context", read the
+  per-agent file, not the log.
+- **A trigger that is shown is not a call that is blocked.** It is a hold
+  (the first match) where a hook can stop the call and a note where it
+  cannot; the agent may make the same call again. Do not build a guarantee
+  on it. If a membership or a refusal must not be bypassed, it is policy at
+  the server (`policy.py`) or a removed capability, not a trigger.
 - Headless agy auto-denies tools that would prompt, then exits 0 with empty
   stdout. Set `toolPermission: "always-proceed"` before any unattended run,
   or every agent will silently do nothing (README, "Headless permissions").
@@ -448,6 +586,15 @@ you measure anything.**
   `ateam/sdk_agent.py` never lists it. (`ateam_tasks` had the same gap and
   now travels with the bus, because the brief lists task tools and an agent
   must not be told about tools it does not have.)
+- **A turn a host takes itself is invisible unless the host's adapter says
+  it happened.** `HostRunner` sees a turn only through the stop hook, and
+  records what that hook wrote. An opt-in `idle_finish` ends a turn whose
+  final reply has sat idle (`after` seconds, `last_step` printing the
+  latest step); the real fix belongs in the host's stop hook, and the
+  operator's direct reminder and the memory nudge reach such a turn through
+  `hook_step`'s `model` hook, not through the supervisor's wake. If you
+  measure cost or context for a host, confirm the hook wrote the counts;
+  unmetered turns look like free ones.
 
 ## What is measured, and what is not yet
 
@@ -476,6 +623,11 @@ you measure anything.**
   behavioural mitigation stays: every answer ends with a "how we worked" note
   naming who did and who reviewed. If the notes stop naming names, that
   mitigation has decayed — but the gate no longer depends on it.
+- **Round-1 defects are counted now, and that is new ground.** Findings as
+  data above gives the number to watch: defects by author and axis, and how
+  many were answered. It is the first measure of review quality rather than
+  review presence. Nothing here is baselined yet; use the counter for your
+  own team and treat its trend, not a single count, as the reading.
 - The bench has one sibling pair and measures execute-vs-read plus basic
   process (delegation, review-before-answer). It does not yet measure
   lateral consultation (historically near zero) or cost discipline.
