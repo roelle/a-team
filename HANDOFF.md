@@ -325,11 +325,13 @@ write there is a counted, reported drop rather than an exit. That covers the
 supervisor's own log, not `events.jsonl`: `FileObserver` still discards a
 write that fails ("accounting must never break a turn"), so a full disk can
 drop the record silently — one more reason a reader must not read a gap as a
-fact. A turn that spent its whole clock being refused 503s read as a slow agent, so
-`fallback_models` never fired; a timeout after two or more capacity refusals
-is now said to be a capacity failure, and the model is cooled down and the
-next attempt runs on a fallback when one is named and not itself cooling
-(`cool_down` returns False otherwise, and the plain timeout retry stands). A background thread
+fact. A turn that spent its whole clock being refused 503s read as a slow
+agent, so `fallback_models` never fired; a timeout after two or more capacity
+refusals is now said to be a capacity failure, and the model is cooled down
+and retried on a fallback only when one is named and not itself cooling
+(`cool_down` returns False otherwise, and a capacity timeout with no eligible
+alternate returns at once: `with_retry` will not wait out a timeout on the
+same model). A background thread
 rewrites the supervisor heartbeat (`supervisor.json`, with `busy` saying what
 it waits on) during a distill, retro or memory review that runs in the
 supervisor's own thread, so a long wait does not read as "no supervisor".
@@ -577,15 +579,17 @@ you measure anything.**
 - **An exhausted context is a real failure, not a limit to discover by
   matching.** The memory nudge (`memory_nudge_tokens`) and memory triggers
   decide when to act from an agent's context size. Each turn writes it per
-  agent as it is recorded (`triggers/<agent>.context.json`), and that file is
-  used when it has a fresh count. It falls back to reading the last 256 KB of
-  `events.jsonl` when the file has no cached count yet — which on a
-  sixteen-agent team was five minutes of events, so half the agents had no
-  turn in it and neither the nudge nor a trigger fired, silently — and
-  falls back for an agent recorded before this release. A cached count that
-  is known to be stale is not papered over by the fallback. When you need
-  "how full is this agent's context", know which path answered: the
-  per-agent file, or the log tail behind it.
+  agent as it is recorded (`triggers/<agent>.context.json`), and
+  `triggers.context_tokens` reads that file, not the event log. It checks no
+  freshness and no `ts`: a cached numeric `tokens` value is returned as the
+  last word, and a file that has the key but no usable number returns None
+  rather than guessing. The last 256 KB of `events.jsonl` is read only when
+  the key is absent entirely — which is every agent recorded before this
+  release, and why half a sixteen-agent team could have no turn in its tail
+  and neither the nudge nor a trigger fired, silently. So "how full is this
+  agent's context" is the cached number, or what the log tail has, or None;
+  do not read a None as zero, and do not expect the fallback once a count
+  (even a stale one) has been written.
 - **A trigger that is shown is not a call that is blocked.** It is a hold
   (the first match) where a hook can stop the call and a note where it
   cannot; the agent may make the same call again. Do not build a guarantee
