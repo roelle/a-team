@@ -243,8 +243,10 @@ and sets the next run from the schedule itself, whatever became of the last;
 the agent never re-arms anything. `complete_task` on a duty records the run
 and leaves it open. Missed runs are recorded on the task and reported with
 the next one ("your last run, due ..., was never marked done"), and Waiting
-on you says "<owner>'s duty is behind" on two misses in a row or a run
-overdue by a period. **A repeating thing the agent has to remember to
+on you says "<owner>'s duty is behind" on two misses in a row, or on a single
+run that no sweep has delivered when it is overdue by its own period or
+fifteen minutes, whichever is longer (`duties.late()`, read from the task
+alone, so it shows with nothing sweeping). **A repeating thing the agent has to remember to
 restart is the reminder mistake again; the schedule lives on the record.**
 
 **Role policy is one function, asked from three places.** `tools_off` was
@@ -294,7 +296,10 @@ The app is the proof of that seam. Since 4.24.0 it reads a team only through
 `ateam.record` and changes it only through `ateam.actions`, otherwise using
 `roster`, `channels`, `scope`, `starter` and `update`, none of their private
 names, and naming none of a team's own files; `evals/chat/test_app_boundary.py`
-enforces all of it. **Capability the app needs that is not UI goes into core
+checks all of it with targeted AST checks (the imports the app makes and the
+strings it names), not by exhaustively proving it — a new way to reach a
+team file can slip past it, so add the check with the reach.
+**Capability the app needs that is not UI goes into core
 first**, and the boundary means a future split is moving a directory. When
 you are tempted to read a team file from the app, you are about to break
 this; put the read in `Record` instead.
@@ -564,12 +569,16 @@ you measure anything.**
   numbers inherit the estimate's error, not a measured one.
 - **An exhausted context is a real failure, not a limit to discover by
   matching.** The memory nudge (`memory_nudge_tokens`) and memory triggers
-  decide when to act from an agent's context size, and the size is kept per
-  agent as each turn is recorded (`triggers/<agent>.context.json`), not read
-  from the end of `events.jsonl` — that was five minutes of events on a
-  sixteen-agent team, so half the agents had no turn in it and neither ever
-  fired, silently. When you need "how full is this agent's context", read the
-  per-agent file, not the log.
+  decide when to act from an agent's context size. Each turn writes it per
+  agent as it is recorded (`triggers/<agent>.context.json`), and that file is
+  used when it has a fresh count. It falls back to reading the last 256 KB of
+  `events.jsonl` when the file has no cached count yet — which on a
+  sixteen-agent team was five minutes of events, so half the agents had no
+  turn in it and neither the nudge nor a trigger fired, silently — and
+  falls back for an agent recorded before this release. A cached count that
+  is known to be stale is not papered over by the fallback. When you need
+  "how full is this agent's context", know which path answered: the
+  per-agent file, or the log tail behind it.
 - **A trigger that is shown is not a call that is blocked.** It is a hold
   (the first match) where a hook can stop the call and a note where it
   cannot; the agent may make the same call again. Do not build a guarantee
