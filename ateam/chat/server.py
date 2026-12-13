@@ -121,6 +121,7 @@ class App:
         self.owner = author
         self._request = threading.local()
         self.host = "127.0.0.1"         # what serve() bound; the Host check reads it
+        self.allow_hosts: set[str] = set()   # names a proxy in front reaches it by
         # A restart for an update passes the token on, so open tabs stay
         # signed in. Taken out of the environment at once: supervisors this
         # app starts inherit it, and an agent with a shell must not be able
@@ -745,14 +746,17 @@ class Handler(BaseHTTPRequestHandler):
 
         The check stops DNS rebinding: a page on evil.example whose name is
         made to resolve here sends Host: evil.example. Loopback names always
-        pass; so does the name given to --host. Bound beyond loopback, so
-        does any IP literal, which no rebinding attack can produce.
+        pass; so does the name given to --host, and each --allow-host: the
+        name a proxy in front (tailscale serve, caddy) passes on. Bound
+        beyond loopback, so does any IP literal, which no rebinding attack
+        can produce.
         """
         raw = self.headers.get("Host") or ""
         host = raw[1:raw.index("]")] if raw.startswith("[") and "]" in raw \
             else raw.rsplit(":", 1)[0]
         host = host.lower()
-        if host in ("127.0.0.1", "localhost", "::1") or host == self.app.host.lower():
+        if host in ("127.0.0.1", "localhost", "::1") or host == self.app.host.lower() \
+                or host in self.app.allow_hosts:
             return True
         if is_loopback(self.app.host):
             return False
@@ -1012,6 +1016,12 @@ def main(argv=None) -> int:
                          "beyond loopback is plain HTTP: anyone who can reach "
                          "it and has the printed URL can post as you")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--allow-host", action="append", default=[
+        h for h in os.environ.get("ATEAM_ALLOW_HOSTS", "").replace(",", " ").split() if h],
+                    help="a host name a proxy in front reaches this by, like "
+                         "box.tailnet.ts.net for tailscale serve (repeatable; "
+                         "or ATEAM_ALLOW_HOSTS, comma-separated). Other names "
+                         "are refused, so a page elsewhere cannot use your token")
     ap.add_argument("--open", action=argparse.BooleanOptionalAction, default=None,
                     help="open the URL in a browser (default: yes when you start "
                          "it yourself on this machine, not over SSH or as a service)")
@@ -1025,6 +1035,7 @@ def main(argv=None) -> int:
         sys.exit("a-team speaks as the operator; it will not run inside an agent's session")
     app = App(Path(a.teams_root).expanduser(), [Path(p) for p in a.team_dir], a.author)
     app.argv = list(argv if argv is not None else sys.argv[1:])
+    app.allow_hosts = {h.lower().rstrip(".") for h in a.allow_host}
     httpd = serve(app, a.host, a.port)
     names = ", ".join(app.refresh()) or "none found"
     shown = "127.0.0.1" if a.host in ("0.0.0.0", "::", "") else a.host

@@ -7,6 +7,21 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.28.0] - 2026-12-13
+
+### Added
+- **The app can sit behind a reverse proxy.** The server refuses any
+  request whose Host header is not a loopback name, the `--host` it
+  bound, or (bound beyond loopback) an IP literal, which stops DNS
+  rebinding; behind a proxy such as `tailscale serve` or caddy the
+  browser's Host is the proxy's name (`snorlax.tail1234.ts.net`), so
+  every request got 403.
+  `--allow-host NAME` (repeatable), or `ATEAM_ALLOW_HOSTS` with names
+  separated by commas or spaces, adds names the server answers to.
+  Matching ignores case and a trailing dot; other names are still
+  refused. Came up putting the app on a home server, in an incus
+  container, reached over Tailscale with `tailscale serve`.
+
 ## [4.27.0] - 2026-12-12
 
 ### Added
@@ -1854,7 +1869,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.27.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.28.0...HEAD
+[4.28.0]: https://github.com/roelle/a-team/compare/v4.27.0...v4.28.0
 [4.27.0]: https://github.com/roelle/a-team/compare/v4.26.0...v4.27.0
 [4.26.0]: https://github.com/roelle/a-team/compare/v4.25.0...v4.26.0
 [4.25.0]: https://github.com/roelle/a-team/compare/v4.24.0...v4.25.0

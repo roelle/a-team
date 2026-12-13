@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.27.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.28.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.27.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.28.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -41,6 +41,13 @@ docker run -p 127.0.0.1:8765:8765 -v a-team:/data -e GEMINI_API_KEY a-team
 `podman` takes the same commands. Open the URL it prints, which carries the token. Teams live on the `a-team` volume and come back when the container restarts, except any you stopped on purpose. Use `-e ANTHROPIC_API_KEY` for Claude. The Antigravity CLI needs its own sign-in, so it is not in the image.
 
 Keep the `127.0.0.1` in `-p`. The app is plain HTTP, and anyone who reaches it with a link can direct agents that run commands in the container.
+
+To reach it from other devices, keep the app on `127.0.0.1` and put an HTTPS proxy in front: `tailscale serve` (tailnet only; not `funnel`, which is public) or another such as caddy. Pass the proxy's name with `--allow-host` (or `ATEAM_ALLOW_HOSTS`); the app refuses other host names.
+
+```bash
+a-team --allow-host box.tailnet.ts.net
+tailscale serve --bg 8765
+```
 
 ## How to train your team (read this before installing)
 
@@ -2459,7 +2466,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.27.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.28.0"
 python -m ateam.supervisor --version
 ```
 
