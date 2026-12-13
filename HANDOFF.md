@@ -341,7 +341,8 @@ retry.**
 
 The log is the busiest path here and it has a second consequence: the
 supervisor reads what was appended, not the whole log, on every pass
-(`ateam/logtail.py`; `FileObserver.events(kind)` and `Observer.calls` cost
+(`ateam/logtail.py`; `FileObserver.events(event_type)` and `Observer.calls` — the
+contract name, overridden efficiently by `FileObserver` — cost
 what was appended). A turn's tool calls are kept short in the log — the start
 and end of a result (1,000 chars by default), a note saying how much was
 left out — because nothing read more than Activity's 600. What is worked out
