@@ -320,8 +320,12 @@ behind the first's.
 
 The same rule keeps being rediscovered one layer down. A full disk raised
 `OSError` out of the dispatch loop and killed the daemon; `--daemon` now
-makes a failed log write a counted, reported drop rather than an exit. A
-turn that spent its whole clock being refused 503s read as a slow agent, so
+wraps the supervisor's stdout and stderr (`_GuardedStream`), so a failed log
+write there is a counted, reported drop rather than an exit. That covers the
+supervisor's own log, not `events.jsonl`: `FileObserver` still discards a
+write that fails ("accounting must never break a turn"), so a full disk can
+drop the record silently — one more reason a reader must not read a gap as a
+fact. A turn that spent its whole clock being refused 503s read as a slow agent, so
 `fallback_models` never fired; a timeout after two or more capacity refusals
 is now said to be a capacity failure, and the model is cooled down and the
 next attempt runs on a fallback when one is named and not itself cooling
