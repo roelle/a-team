@@ -1712,7 +1712,10 @@ class Supervisor:
         seen = {key(m) for m in waiting}
         missing = []
         for m in candidates:
-            if key(m) not in seen:
+            # A channel post that did not mention the agent stays read: put
+            # back, 334 of them filled the next turn's context and failed it
+            # too, and it is the kind of mail nobody waits on.
+            if key(m) not in seen and not (m.channel and not m.wakes):
                 seen.add(key(m))
                 missing.append(m)
         if not missing:
@@ -3559,6 +3562,12 @@ class Supervisor:
 
         Never cycles mid-episode when an agent has outstanding work (pending inbox messages).
         Returns list of cycled agent names.
+
+        One agent per call. A distill is a turn, and this runs on the idle
+        loop between dispatches: six agents over the threshold at once ran
+        six distills back to back, 24 minutes in which three messages from
+        the operator waited. Now the loop dispatches between them, and none
+        starts while the operator's mail is waiting.
         """
         threshold = int(os.environ.get("ATEAM_CYCLE_THRESHOLD", config.CYCLE_THRESHOLD_TOKENS))
         anomaly_threshold = int(os.environ.get("ATEAM_ANOMALY_OUTPUT_TOKENS", config.ANOMALY_OUTPUT_TOKENS_THRESHOLD))
@@ -3575,6 +3584,7 @@ class Supervisor:
 
         cycled = []
         pending = None
+        acted, behind = None, 0
         for agent in self.agents:
             if agent in self._purged_agents:
                 continue
@@ -3633,13 +3643,25 @@ class Supervisor:
                 continue
             getattr(self, "_said_cycle_wait", {}).pop(agent, None)
 
-            if mode == "distill_only":
+            if mode == "distill_only" and self._distilled_above.get(agent) == conv_id:
                 # The host compacts this conversation itself, and a reset
                 # would throw away the pane the operator works in. Distill
                 # once each time the context crosses the threshold, not on
                 # every turn it stays above it.
-                if self._distilled_above.get(agent) == conv_id:
-                    continue
+                continue
+            if acted:
+                behind += 1
+                continue
+            if self._operator_waiting(pending):
+                return cycled
+            acted = agent
+            sweep = getattr(self, "_cycle_sweep", None)
+            if sweep is None:
+                self._cycle_sweep = sweep = {"done": 0, "t0": time.monotonic()}
+                self._log(f"[supervisor] auto-cycle sweep starts: one agent per pass")
+            sweep["done"] += 1
+
+            if mode == "distill_only":
                 self._log(f"  → auto-distilling {agent} in place ({label} "
                           f"{size:,} > threshold {threshold:,})")
                 self.distill(agent)
@@ -3653,7 +3675,27 @@ class Supervisor:
             if not getattr(self, "_last_distill_failed", False):
                 cycled.append(agent)
 
+        if acted and behind:
+            self._log(f"  → {behind} more over the threshold, each on a later pass")
+        sweep = getattr(self, "_cycle_sweep", None)
+        if sweep is not None and not acted:
+            self._cycle_sweep = None
+            self._log(f"[supervisor] auto-cycle sweep done: {sweep['done']} agent(s) in "
+                      f"{(time.monotonic() - sweep['t0']) / 60:.1f} min")
         return cycled
+
+    def _operator_waiting(self, pending: dict) -> bool:
+        """Mail from the operator waiting to wake someone: a distill or a
+        cycle waits for the next pass, after it has been dispatched."""
+        waiting = any(getattr(m, "sender", "") == "user"
+                      and getattr(m, "wakes", wakes(getattr(m, "kind", "work")))
+                      for msgs in (pending or {}).values() for m in msgs or [])
+        if waiting:
+            now = time.monotonic()
+            if now - getattr(self, "_said_operator_first", -CYCLE_WAIT_NOTE_S) >= CYCLE_WAIT_NOTE_S:
+                self._said_operator_first = now
+                self._log("  → auto-cycle waits: the operator's mail goes first")
+        return waiting
 
     def _is_leader_accountable(self, leader: str) -> bool:
         """Check if the retro leader holds accountability for shipping/managing."""

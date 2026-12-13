@@ -248,10 +248,13 @@ def _discussion(team_dir: Path, agent: str, a: dict) -> tuple[str | None, str | 
     msgs = _answering(team_dir, agent)
     named = _text(a, "channel").lstrip("#").lower() if "channel" in a else None
     chan = named
-    if named is None:
+    if named is None and msgs:
+        # The newest message it is answering decides: a task filed while
+        # answering a direct message is not about an older channel post
+        # that happened to be in the same wake.
         from . import channels as channels_lib
-        live = channels_lib.active(team_dir)
-        chan = next((m["channel"] for m in reversed(msgs) if m.get("channel") in live), None)
+        newest = msgs[-1].get("channel")
+        chan = newest if newest in channels_lib.active(team_dir) else None
     here = next((m for m in reversed(msgs) if chan and m.get("channel") == chan), None)
     thread = _text(a, "thread") or (here and (here.get("thread") or here["id"])) or None
     src = here or (msgs[-1] if msgs else None)

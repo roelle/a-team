@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.24.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.24.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -845,9 +845,16 @@ mail with `check_inbox`, for hosts that would rather not see every message
 body pasted into a prompt. `check_inbox` marks mail read as it returns it,
 so during a supervised turn it first writes a receipt
 (`receipts/<agent>.jsonl`). If the turn fails, everything it took and that
-is no longer waiting goes back once, including mail that arrived mid-turn.
-Each message is marked `redelivered`, with what the failed turn had already
-sent, so the agent can tell what is done from what is not.
+is no longer waiting goes back once, including mail that arrived mid-turn,
+except channel posts that did not mention the agent: those stay read (an
+agent 334 posts behind had failed turn after turn reading them). Each message
+is marked `redelivered`, with what the failed turn had already sent, so the
+agent can tell what is done from what is not. For a deep inbox,
+`check_inbox(summary=true)` shows direct messages, posts that mention the
+agent and blockers, and counts the other channel posts by channel and kind,
+leaving them unread; `check_inbox(ack_channel="billing")` (`"*"` for every
+channel) or `check_inbox(ack_older_than="2026-12-11")` marks such posts read
+without showing them.
 
 ```bash
 export ATEAM_RUNNER=ateam.runner_sdk:SdkRunner
@@ -1032,7 +1039,9 @@ unlinking clears the thread.
 
 An agent that creates a task while answering a channel post does not have to
 name either: the task is linked to that channel and that post's thread, from
-what the agent was woken with. A channel it names wins, and `origin` is
+what the agent was woken with. The newest message it is answering decides,
+so a task filed while answering a direct message is not linked to an older
+channel post from the same wake. A channel it names wins, and `origin` is
 recorded either way, for a DM too. An agent that sets a task to `blocked` with
 no channel gets it linked to the conversation it is in; with none, the reply
 says the task is blocked with no channel and names the channels to pick from.
@@ -1078,7 +1087,12 @@ the same sweep from any scheduler. `--distill-all` and `--cycle-all` run their
 turns concurrently. On a host that compacts its own conversations, set
 `ATEAM_AUTO_CYCLE_MODE=distill_only` (or `"auto_cycle_mode"` in the runner
 config) so auto-cycle distills without retiring the conversation, once per
-time the context crosses the threshold; `off` disables it.
+time the context crosses the threshold; `off` disables it. Either way
+auto-cycle handles one agent per pass of the idle loop, so wakes are
+dispatched between them, and none starts while mail from the operator is
+waiting to wake someone (six distills back to back had held three of the
+operator's messages for 24 minutes). The log says when a sweep starts, how
+many agents are left after each pass, and when it is done.
 
 **Waiting on a sim without spending turns on it.** `until="file_exists:/path"`
 (or `file_contains:/path:text`, `pid_exited:1234`) makes the sweep check the
@@ -1517,8 +1531,13 @@ The agent makes the call again, and that one goes through.
   `send_to_teammate(user)` is writing to the operator and `(*)` any
   teammate; `create_task(web*)` is a task in a matching project, and
   `claim_task`, `update_task` and `complete_task` match on the task's
-  project; `Edit(*.ipynb)` is a file tool on a matching path;
-  `mcp__github__*` is any call to that MCP server's tools. `Bash` or
+  project; `Edit(*.ipynb)` is a file tool on a matching path, whichever
+  argument names the file and in any case (`file_path`, `Path`...);
+  `post_to_channel(#billing)` is a post to that channel,
+  `post_to_channel(kind=review)` a post of that kind and
+  `post_to_channel(*@name*)` one that mentions that handle outside code
+  (a post is matched on where it goes, its kind and whom it names, not
+  its words); `mcp__github__*` is any call to that MCP server's tools. `Bash` or
   `shell` means every host's shell tool whatever it is called
   (`run_command`, `exec_command`...), and team tools match however a
   host prefixes them. A trigger that is not a call ("before deploying")
@@ -1552,14 +1571,29 @@ The agent makes the call again, and that one goes through.
   the call it makes: `send_to_teammate(user)` comes up however the host
   made the call. A trigger on the generic tool's own name still matches.
 - Each showing is a `triggered` event in `events.jsonl` (agent, tool,
-  what was shown). State is per agent in `<team_dir>/triggers/<agent>.json`.
+  what was shown, and `dropped`: the memories that matched but were not
+  shown). State is per agent in `<team_dir>/triggers/<agent>.json`, and
+  how full the agent's context was at its last turn, written as each
+  turn is recorded, in `triggers/<agent>.context.json`; the end of
+  `events.jsonl` is read for it only on a team recorded before 4.25.0.
+- **What one held call shows.** Norms with triggers come first and
+  whole: a rule cut short is a different rule. What is left of
+  `max_chars` is shared among at most `max_memories` memories: those
+  whose trigger names the call most exactly first (`Bash(git push)`
+  before `Bash(git *)` before bare `Bash`), then those whose record says
+  showing them has helped. Past its share a memory is cut with
+  `read_memory('name') for the rest`. One bare trigger on a busy tool
+  had fanned out to 78 memories in one hold, each cut to a line or two;
+  `save_memory` says so when a bare tool trigger is already carried by
+  more memories than one hold shows, and asks for one that names what
+  the memory is about.
 - On by default; it only does anything once a memory or norm names
   triggers. In the roster, `"memory_triggers": false` turns it off, and
   an object overrides the defaults: `{"rearm_tokens": 100000,
-  "rearm_hours": 6, "max_chars": 6000, "learn": true, "show_above": 0.3,
-  "decay": 0.9, "judge_max": 3}`. `max_chars` caps what one
-  showing carries; past it a memory is cut with `read_memory('name')
-  for the rest`.
+  "rearm_hours": 6, "max_chars": 6000, "max_memories": 5, "learn": true,
+  "show_above": 0.3, "decay": 0.9, "judge_max": 3}`. `max_chars` caps
+  what one showing carries and `max_memories` how many memories it
+  shows (norms are not counted; `0` is no limit).
 
 ### Learned triggers: judged by what happened after
 
@@ -1749,8 +1783,10 @@ turns, and nobody misses what was said while they were away. It does cost
 context: `ateam --cost` and `Record.quiet_mail()` show how much of it each
 channel put in front of agents. Every message
 has an `id`; a reply passes `thread=<id>` (direct messages too), and agents
-see the ids on what they receive. The post is logged to `bus.jsonl` once,
-addressed to `#<channel>`, with its mentions.
+see the ids on what they receive. In a channel the thread must be a message
+in that channel (a reply's id works too): another channel's post, a direct
+message or an unknown id is refused, with what to pass instead. The post is
+logged to `bus.jsonl` once, addressed to `#<channel>`, with its mentions.
 
 **A channel can also wake some members on every post**, mention or not:
 its `wake` list (`actions.set_channel_wake(team_dir, "docs", ["docs"])`). It
@@ -2303,7 +2339,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.24.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"
 python -m ateam.supervisor --version
 ```
 

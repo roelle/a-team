@@ -208,6 +208,25 @@ def test_only_me_keeps_the_posts_whose_thread_mentions_you():
     assert '<input id="only-me" type="checkbox"> only @me' in (STATIC / "index.html").read_text()
 
 
+
+def test_only_me_reaches_into_the_thread_too():
+    """Asked for after 4.22.0: "inside the thread I had thought the messages
+    that weren't @me would be suppressed there too." The thread keeps the
+    post it answers and your own replies, so what mentions you reads as a
+    conversation; Show all there is for that thread only."""
+    app = (STATIC / "app.js").read_text()
+    draw = app[app.index("async function drawThread(id)"):][:5000]
+    assert 'const onlyMe = $("#only-me").checked && S.threadAll !== id;' in draw
+    assert 'messages.filter((m) => m.id === id || m.from === "user" || forMe(m))' in draw
+    assert 'data-thread-all="1"' in draw
+    assert 'if (S.thread !== id && S.threadAll !== id) S.threadAll = null;' in draw
+    assert 'if (e.target.closest("[data-thread-all]")) { S.threadAll = S.thread; return openThread(S.thread).catch(() => {}); }' in app
+    toggle = app[app.index('$("#only-me").onchange'):][:300]
+    assert "openThread(S.thread)" in toggle      # the open thread follows the toggle
+    show = app[app.index("  if (m.thread) {"):][:200]
+    assert "S.threadAll = m.thread" in show      # going to a reply that is hidden shows it
+
+
 if __name__ == "__main__":
     import sys
     sys.exit(pytest.main([__file__, *sys.argv[1:]]))

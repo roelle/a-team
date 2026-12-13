@@ -97,6 +97,10 @@ class FileObserver(Observer):
             **kwargs,
         }
         self._write_event(event)
+        # Where triggers looks for it, kept apart from a log too big to scan.
+        from . import triggers
+        triggers.note_context(self.team_dir, agent,
+                              event.get("context_tokens", event.get("input_tokens")))
 
         # Mirror turn usage to usage.jsonl so mcp_self:my_activity continues
         # to reflect turns across both AgyRunner and SdkRunner without modifying mcp_self.

@@ -342,6 +342,8 @@ def post(transport, team_dir, channel: str, content: str, kind: str = "work",
     if who != "user" and who not in chan_members:
         raise ChannelError(f"{who} is not in #{chan}; members: "
                            f"{', '.join(chan_members) or 'nobody'}")
+    if thread:
+        _check_thread(team_dir, chan, thread)
     doc = _roster_doc(team_dir)
     roster = _roster_agents(team_dir)
     named = mentioned(content, chan_members, roster, roster_lib.aliases(doc)) - {who}
@@ -360,6 +362,29 @@ def post(transport, team_dir, channel: str, content: str, kind: str = "work",
         woke = set()
     return {"id": post_id, "channel": chan, "woke": sorted(woke),
             "delivered_to": recipients, "mentions_user": "user" in named}
+
+
+def _check_thread(team_dir, chan: str, thread: str) -> None:
+    """Refuse a reply under a message that is not in this channel.
+
+    An agent passed the id of the operator's direct message as the thread of
+    a post in #top-of-the-morning; about 25 replies copied it, and every one
+    showed up loose in the channel, under a thread no channel has. The id
+    named may be any message in the channel -- a reply too, so the chains
+    replied to replies before replies were filed under the first message
+    keep working."""
+    from . import logtail
+    row = next((r for r in logtail.newest(Path(team_dir) / "bus.jsonl",
+                                          contains=str(thread).encode())
+                if r.get("id") == thread), None)
+    if row is None:
+        raise ChannelError(f"no message has the id {thread!r}: pass the [id ...] of a post "
+                           f"in #{chan} to reply in its thread, or leave thread out")
+    if row.get("channel") != chan:
+        where = f"#{row['channel']}" if row.get("channel") else "a direct message"
+        raise ChannelError(f"message {thread} is in {where}, not #{chan}: a thread here "
+                           f"answers a post in #{chan}; to answer that message, reply "
+                           f"where it was sent, or leave thread out to post here")
 
 
 def notice(team_dir, channel: str, who: str, content: str,

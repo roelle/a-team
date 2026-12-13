@@ -7,6 +7,108 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.25.0] - 2026-12-12
+
+### Fixed
+- **Memory triggers know how full every agent's context is.** How full
+  it was at the agent's last turn, which decides when a memory is shown
+  again (`rearm_tokens`) and whether a compaction happened, was read
+  from the last 256 KB of `events.jsonl`. On a team of sixteen agents
+  that was five minutes of events, so about half the agents had no turn
+  in it and neither ever fired for them, silently. Each turn now keeps
+  it per agent as it is recorded, in `triggers/<agent>.context.json`
+  (`triggers.note_context`, from `FileObserver.record_turn`); the end of
+  the log is read only for a team recorded before this release.
+- **A file tool's path is matched in any case.** A host that passed the
+  file as `Path` was not matched on its path at all: the trigger fell
+  back to every string in the call, the file's contents included, so a
+  trigger on a file pattern matched words inside the file being written
+  (44% of its holds on that team were false). `triggers.paths(args)` takes the
+  path from whichever of the known argument names the host uses,
+  whatever its case.
+- **A reply cannot land under a message from somewhere else.**
+  `channels.post`, so `post_to_channel` and the app, refuses a `thread`
+  that is not a message in that channel: another channel's post, a
+  direct message, or an id no message has, each saying what to pass
+  instead. An agent had replied in a channel with the id of the
+  operator's direct message as the thread; 25 replies copied it, and
+  every one showed loose in the channel, under a thread it did not
+  have. A reply's own id still works as a thread, so older chains that
+  replied to replies keep working.
+- **A task filed while answering a direct message is not linked to an
+  older channel post** from the same wake. The newest message the agent
+  is answering decides: a channel post links the task to that post's
+  thread, as before; a direct message links it to no channel unless
+  the agent names one (its `origin` is still recorded).
+- **A failed turn no longer puts back channel posts that did not
+  mention the agent.** An agent 334 posts behind read them a few at a
+  time until its context ran out and the turn failed, and the failed
+  turn put them all back for the next one. Direct messages, mentions
+  and blockers go back as before; the quiet copies stay read.
+- **Auto-cycle handles one agent per pass, and the operator's mail goes
+  first.** `auto_cycle` (a cycle, or a distill in place with
+  `ATEAM_AUTO_CYCLE_MODE=distill_only`) ran every agent over the
+  threshold in one go: six distills back to back took 24 minutes, with
+  three messages from the operator waiting the whole time. Now one
+  agent is handled per pass of the idle loop, so wakes are dispatched
+  between them, and none starts while mail from the operator is waiting
+  to wake someone. The log says when a sweep starts, how many are left
+  after each pass, and when it is done. The nightly distill sweep is
+  unchanged.
+
+### Added
+- **`check_inbox` for a deep inbox.** `check_inbox(summary=true)` shows
+  what is for the agent (direct messages, posts that mention it,
+  blockers) and counts the other channel posts by channel and kind
+  (`#billing: 12 work, 3 status`), leaving them unread.
+  `check_inbox(ack_channel="billing")` marks that channel's unread
+  posts that did not mention the agent read, unseen (`"*"` for every
+  channel), and `ack_older_than="2026-12-11 09:00:00"` (or a date) does
+  the same for posts from before then. Either says how many it marked
+  and what is still unread. Plain `check_inbox()` reads as before.
+- **The thread reply box has the message box's controls.** The reply
+  box in the side panel has **kind** (work, question, blocker, fyi),
+  📎 to attach a file or picture and 😀 for emoji, as the main message
+  box does. A reply used to go out as `work` whatever it was.
+- **`max_memories`.** A roster `"memory_triggers": {"max_memories": 5}`
+  is how many memories one held call shows (the default; norms are not
+  counted, `0` is no limit). See "What one held call shows" below.
+
+### Changed
+- **What one held call shows.** Norms with triggers come first and
+  whole: a rule cut short is a different rule. What is left of
+  `max_chars` is shared among at most `max_memories` memories: those
+  whose trigger names the call most exactly first (`Bash(git push)`
+  before `Bash(git *)` before bare `Bash`), then those whose record
+  says showing them has helped (the learned-trigger score). Before,
+  every matching memory and norm had an equal share: one bare trigger
+  on a busy tool fanned out to 78 memories in one hold, each cut to a
+  line or two, the norms with them. The memories left out are logged on
+  the `triggered` event as `dropped`. `save_memory` says so when a bare
+  tool trigger is already carried by more memories than one hold shows,
+  and asks for a trigger that names what the memory is about
+  (`Bash(git push)`), so it is the one shown when it matters.
+- **`post_to_channel` triggers match where a post goes, not what it
+  says.** `post_to_channel(#billing)` is a post to that channel,
+  `post_to_channel(kind=review)` a post of that kind, and
+  `post_to_channel(*@name*)` a post that mentions that handle outside
+  code. `post_to_channel(*review*)` used to match every post with
+  "review" in its body; on one team 43.5% of those were not reviews. A
+  trigger written against the words of a post no longer matches them:
+  rewrite it against the channel, the kind or a handle.
+- **The thread reply box resizes from its top edge**, as the main
+  message box does since 4.23.0, with the grip at its upper right: drag
+  it up and the thread above gives way, between 44px and 60% of the
+  window. It stays at the foot of the thread pane while the thread
+  scrolls. Its height is kept in this browser apart from the message
+  box's, and a double-click on the edge resets it.
+- **"only @me" reaches into the open thread.** With the filter on, a
+  thread shows its first post, the replies that mention you and your
+  own; a line says how many other replies are hidden, and its **Show
+  all** shows that thread whole without turning the filter off. A link
+  to a hidden reply shows its thread whole too. The channel is filtered
+  as before.
+
 ## [4.24.0] - 2026-12-03
 
 ### Fixed
@@ -1615,7 +1717,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.24.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.25.0...HEAD
+[4.25.0]: https://github.com/roelle/a-team/compare/v4.24.0...v4.25.0
 [4.24.0]: https://github.com/roelle/a-team/compare/v4.23.0...v4.24.0
 [4.23.0]: https://github.com/roelle/a-team/compare/v4.22.0...v4.23.0
 [4.22.0]: https://github.com/roelle/a-team/compare/v4.21.0...v4.22.0

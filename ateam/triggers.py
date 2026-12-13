@@ -64,9 +64,20 @@ right gains a trigger for such calls; a trigger that keeps being shown
 before calls it does not bear on stops being shown. memories() below is
 where both take effect.
 
+## What one hold shows
+
+Norms come first and whole: they are the team's rules, and a rule cut short
+is a different rule. What is left of `max_chars` is shared among memories,
+at most `max_memories` of them: the ones whose trigger names this call most
+exactly (`Bash(git push)` before `Bash(git *)` before `Bash`), then the ones
+whose record says showing them helps. A broad trigger on a busy tool had
+fanned out to 78 memories in one hold, each cut to a line or two. The rest
+are logged on the `triggered` event as "dropped", and save_memory warns when
+a bare tool trigger already brings up that many.
+
 Roster: "memory_triggers": false turns it off; {"rearm_tokens": 100000,
-"rearm_hours": 6, "max_chars": 6000, "learn": true, "show_above": 0.3,
-"decay": 0.9, "judge_max": 3} are the defaults.
+"rearm_hours": 6, "max_chars": 6000, "max_memories": 5, "learn": true,
+"show_above": 0.3, "decay": 0.9, "judge_max": 3} are the defaults.
 """
 from __future__ import annotations
 
@@ -82,6 +93,8 @@ from . import filelock
 
 DIR = "triggers"
 DEFAULTS = {"rearm_tokens": 100_000, "rearm_hours": 6.0, "max_chars": 6000,
+            # memories shown on one held call; norms are not counted
+            "max_memories": 5,
             # ateam/trigger_learn.py: learn triggers and judge them afterwards;
             # show one while its recent record helps this share of the time;
             # how much of the old record each new verdict keeps; and how many
@@ -97,8 +110,13 @@ SHELL = {"bash", "shell", "run_command", "run_shell_command", "exec_command",
          "local_shell", "shell_command", "execute_command", "terminal"}
 SERVERS = ("bus", "tasks", "memory", "self")
 TASK_TOOLS = {"claim_task", "update_task", "complete_task"}
+#: Arguments that name the file a file tool works on, whatever the case:
+#: hosts spell them file_path, filePath, Path, AbsolutePath...
 PATH_KEYS = ("file_path", "path", "notebook_path", "AbsolutePath", "TargetFile",
              "filePath", "target_file")
+_PATH_KEYS = {k.lower() for k in PATH_KEYS}
+#: An @handle in a post: what post_to_channel(*@name*) is matched against.
+_HANDLE = re.compile(r"(?<![\w@])@([A-Za-z0-9][\w.-]*[\w])")
 _HEAD = re.compile(r"^\s*-?\s*triggers\s*:\s*(.*)$", re.IGNORECASE)
 _ONE = re.compile(r"^([A-Za-z0-9_.*?\[\]-]+)\s*(?:\((.*)\))?$")
 _SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
@@ -233,6 +251,13 @@ def _strings(v) -> list[str]:
     return []
 
 
+def paths(args: dict) -> list[str]:
+    """The files a file tool's call names, from whichever of PATH_KEYS it
+    uses, in any case."""
+    args = args if isinstance(args, dict) else {}
+    return [p for k, v in args.items() if str(k).lower() in _PATH_KEYS for p in _strings(v)]
+
+
 def command(args: dict) -> str:
     """The command line of a shell call."""
     args = args or {}
@@ -282,8 +307,11 @@ def shape(tool: str, args: dict, sub: bool = True) -> str:
     if name == "send_to_teammate" or name in ("create_task", *TASK_TOOLS):
         on = next((s for s in subjects(tool, args) if s), "")
         return f"{name}({on})" if on else name
-    paths = [s for k in PATH_KEYS for s in _strings(args.get(k))]
-    ext = Path(paths[0]).suffix if paths else ""
+    if name == "post_to_channel":
+        chan = _channel(args)
+        return f"{name}(#{chan})" if chan else name
+    named = paths(args)
+    ext = Path(named[0]).suffix if named else ""
     return f"{name}(*{ext})" if ext else name
 
 
@@ -307,8 +335,25 @@ def subjects(tool: str, args: dict, team_dir=None) -> list[str]:
             except Exception:
                 pass
         return out or [""]
-    paths = [s for k in PATH_KEYS for s in _strings(args.get(k))]
-    return paths or _strings(args)
+    if name == "post_to_channel":
+        # What it is posted to, as what and to whom -- not its prose: a
+        # trigger on review posts matched every post that said "review".
+        chan = _channel(args)
+        kind = str(args.get("kind") or "work").strip().lower()
+        out = [f"#{chan}", chan] if chan else []
+        out.append(f"kind={kind}")
+        try:
+            from .channels import prose
+            text = prose(str(args.get("content") or ""))
+        except Exception:
+            text = str(args.get("content") or "")
+        out += ["@" + h for h in dict.fromkeys(_HANDLE.findall(text))]
+        return out
+    return paths(args) or _strings(args)
+
+
+def _channel(args: dict) -> str:
+    return str(args.get("channel") or "").strip().lstrip("#")
 
 
 def _matches_tool(want: str, tool: str) -> bool:
@@ -445,8 +490,33 @@ def _conversation(team_dir, agent: str) -> str:
         return ""
 
 
+def _context_path(team_dir, agent: str) -> Path:
+    return Path(team_dir) / DIR / f"{agent}.context.json"
+
+
+def note_context(team_dir, agent: str, tokens) -> None:
+    """Keep how full the agent's context was at the turn just recorded,
+    where context_tokens() finds it however busy the team is. Never raises."""
+    try:
+        path = _context_path(team_dir, agent)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = int(tokens) if isinstance(tokens, (int, float)) and not isinstance(tokens, bool) else None
+        _save(path, {"tokens": value, "ts": time.time()})
+    except Exception:
+        pass
+
+
 def context_tokens(team_dir, agent: str, tail_bytes: int = 262_144) -> int | None:
-    """How full the agent's context was at its last turn, if a runner said."""
+    """How full the agent's context was at its last turn, if a runner said.
+
+    Kept per agent as each turn is recorded (note_context). The end of the
+    event log is read only for a team recorded before that: on a 16-agent
+    team its last 256 KB held five minutes, so most agents had no turn in
+    it, and rearm_tokens and compaction were never seen."""
+    kept = _load(_context_path(team_dir, agent))
+    if "tokens" in kept:
+        v = kept["tokens"]
+        return v if isinstance(v, int) else None
     path = Path(team_dir) / "events.jsonl"
     try:
         with path.open("rb") as f:
@@ -551,18 +621,76 @@ def check(team_dir, agent: str, tool: str, args: dict, now: float | None = None)
             if not due:
                 return ""
             _save(path, state)
-        _record(team_dir, agent, tool, args or {}, due)
+        due, dropped = ranked(team_dir, agent, due, int(cfg.get("max_memories") or 0))
+        _record(team_dir, agent, tool, args or {}, due, dropped)
         return render(due, tool_name(tool), cfg["max_chars"])
     except Exception:
         return ""
 
 
+def specificity(trigger: str) -> int:
+    """How exactly a trigger names its calls: 2 for what they are called on
+    ('Bash(git push)'), 1 for a pattern ('Bash(git *)'), 0 for the tool
+    alone ('Bash', 'Bash(*)')."""
+    m = _ONE.match((trigger or "").strip())
+    pattern = (m.group(2) or "").strip() if m else ""
+    if pattern in ("", "*"):
+        return 0
+    return 1 if any(c in pattern for c in "*?[") else 2
+
+
+def ranked(team_dir, agent: str, items: list[dict], limit: int) -> tuple[list[dict], list[dict]]:
+    """(shown, dropped): every norm, and at most `limit` memories, those
+    whose trigger names the call most exactly first, then those whose
+    record says showing them helps (trigger_learn.score). 0: no limit."""
+    norms_ = [i for i in items if i["kind"] != "memory"]
+    mems = [i for i in items if i["kind"] == "memory"]
+    if not limit or len(mems) <= limit:
+        return norms_ + mems, []
+    try:
+        from . import trigger_learn
+        scores = trigger_learn.scores(team_dir, agent)
+    except Exception:
+        scores = {}
+    mems.sort(key=lambda i: (-specificity(i.get("via") or ""),
+                             -scores.get((i["title"], i.get("via") or ""), 0.5)))
+    return norms_ + mems[:limit], mems[limit:]
+
+
+def crowded(team_dir, agent: str, wanted: list[str]) -> list[tuple[str, int]]:
+    """[(trigger, n)] for each bare tool trigger in `wanted` that n of the
+    agent's memories carry (this one included), when n is more than one
+    hold shows. Never raises."""
+    try:
+        cfg = config(team_dir)
+        limit = int((cfg or {}).get("max_memories") or 0)
+        if not limit:
+            return []
+        bare_ = lambda t: _ONE.match(t.strip()).group(1).lower() if specificity(t) == 0 else None
+        mems = memories(team_dir, agent)
+        out = []
+        for t in wanted:
+            tool = bare_(t)
+            if tool is None:
+                continue
+            n = sum(1 for m in mems if any(bare_(x) == tool for x in m["triggers"]))
+            if n > limit:
+                out.append((t, n))
+        return out
+    except Exception:
+        return []
+
+
 def render(items: list[dict], tool: str, max_chars: int = DEFAULTS["max_chars"]) -> str:
-    each = max(400, max_chars // max(1, len(items)))
+    """Norms whole, then what is left of `max_chars` shared among the
+    memories (each at least 400)."""
+    norm_chars = sum(len(i["body"]) for i in items if i["kind"] != "memory")
+    n_mems = sum(1 for i in items if i["kind"] == "memory")
+    each = max(400, (max_chars - norm_chars) // max(1, n_mems))
     parts = []
     for it in items:
         body = it["body"]
-        if len(body) > each:
+        if it["kind"] == "memory" and len(body) > each:
             more = (f"read_memory('{it['title']}') for the rest" if it["kind"] == "memory"
                     else "NORMS.md has the rest")
             body = body[:each].rstrip() + f"\n[... {more}]"
@@ -590,9 +718,10 @@ def after(team_dir, agent: str, tool: str, args: dict) -> str:
     return AFTER.format(tool=tool_name(unwrap(tool, args)[0]), text=text) if text else ""
 
 
-def _record(team_dir, agent: str, tool: str, args: dict, items: list[dict]) -> None:
+def _record(team_dir, agent: str, tool: str, args: dict, items: list[dict],
+            dropped: list[dict] = ()) -> None:
     """On the record with the call and the trigger each one came up by:
-    what trigger_learn judges afterwards."""
+    what trigger_learn judges afterwards; and what was left out."""
     try:
         from . import observer
         tool, args = unwrap(tool, args)
@@ -602,6 +731,7 @@ def _record(team_dir, agent: str, tool: str, args: dict, items: list[dict]) -> N
             "triggered", agent=agent, tool=name,
             shown=[i["key"].rsplit(":", 1)[0] for i in items],
             via=[i.get("via") or "" for i in items],
-            call=text[:400], family=shape(tool, args, sub=False))
+            call=text[:400], family=shape(tool, args, sub=False),
+            **({"dropped": [i["key"].rsplit(":", 1)[0] for i in dropped]} if dropped else {}))
     except (Exception, SystemExit):         # an observer that will not load exits
         pass

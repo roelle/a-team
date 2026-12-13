@@ -153,6 +153,15 @@ def score(rec: dict) -> float:
     return (h + ph) / (h + n + ph + pn)
 
 
+def scores(team_dir, agent: str) -> dict[tuple[str, str], float]:
+    """{(memory, trigger): score} for every pair with a record. Never raises."""
+    try:
+        return {(r["memory"], r["trigger"]): score(r)
+                for r in _state(_path(team_dir, agent))["scores"].values()}
+    except Exception:
+        return {}
+
+
 def standing(team_dir, agent: str) -> tuple[dict[str, list[str]], set[tuple[str, str]]]:
     """({memory: [triggers learned for it]}, {(memory, trigger) written and
     muted}) as the record stands. Never raises."""

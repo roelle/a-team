@@ -124,7 +124,7 @@ def test_the_page_leaves_code_out_too():
 
 def test_the_page_starts_a_thread_at_its_first_unread_reply():
     app = (ROOT / "ateam/chat/static/app.js").read_text()
-    body = app[app.index("async function drawThread(id)"):][:4500]
+    body = app[app.index("async function drawThread(id)"):][:app[app.index("async function drawThread(id)"):].index("\nfunction ")]
     # what was unread is worked out before the thread is marked read
     assert body.index("const since = S.tseen[tKey(id)]") < body.index("S.tseen[tKey(id)] = last")
     assert "m.id !== id && m.from !== \"user\" && m.ts > since" in body
@@ -140,7 +140,7 @@ def test_a_thread_opened_twice_at_once_is_opened_once():
     opener = app[app.index("async function openThread(id)"):app.index("async function drawThread(id)")]
     assert "if (threadOpening?.id === id) { threadOpening.again = true; return threadOpening.promise; }" in opener
     assert "while (mine.again && S.thread === id)" in opener
-    body = app[app.index("async function drawThread(id)"):][:5000]
+    body = app[app.index("async function drawThread(id)"):][:app[app.index("async function drawThread(id)"):].index("\nfunction ")]
     assert 'const here = kept || box.querySelector(`.thread-compose[data-thread="${CSS.escape(id)}"]`);' in body
 
 

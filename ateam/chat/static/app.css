@@ -170,7 +170,7 @@ pre.code .copy-code.done { color: var(--good, #2e8b57); }
 .dir-list { list-style: none; padding: 0 16px; margin: 0; font-family: ui-monospace, monospace; font-size: 12.5px; }
 .dir-list li { cursor: pointer; padding: 2px 0; color: var(--accent); }
 .thread-compose { padding: 8px 12px; border-top: 1px solid var(--line); }
-.thread-compose textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg); color: var(--fg); font: inherit; }
+.thread-compose textarea { width: 100%; resize: none; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg); color: var(--fg); font: inherit; }
 
 /* popovers, modal, toast */
 .popover { position: absolute; z-index: 20; background: var(--panel); color: var(--fg); border: 1px solid var(--line);
@@ -332,8 +332,14 @@ li.check { list-style: none; margin-left: -18px; }
 .emoji-box .emo { background: none; border: 0; font-size: 20px; padding: 2px; border-radius: 6px; cursor: pointer; }
 .emoji-box .emo:hover { background: var(--code); }
 
-.thread-compose { position: relative; }
+/* the reply box stays at the foot of the thread pane, as the message box
+   does under the channel, so dragging its top edge up is what grows it */
+#drawer-thread:not(.hidden) { display: flex; flex-direction: column; padding-bottom: 0; }
+#drawer-thread .thread-msgs { flex: 1 0 auto; }
+.thread-compose { position: sticky; bottom: 0; z-index: 6; background: var(--panel); }
 .thread-compose .popover.mention { bottom: 100%; left: 0; right: 0; }
+.thread-compose .composer-row { position: relative; flex-wrap: wrap; }
+.thread-compose .emoji-box { bottom: 34px; width: min(320px, 100%); }
 
 .update-banner { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 60; background: var(--accent); color: #fff;
                  padding: 8px 14px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.3); font-size: 13px; display: flex; gap: 10px; align-items: center; }

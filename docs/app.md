@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.24.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.25.0"
 a-team
 ```
 
@@ -184,7 +184,11 @@ untick that and pick some.
   under a **new** line. With the thread open but another tab of the panel
   in front (an artifact you are reading, tasks, activity), a new reply, an
   edit or a task change in it puts a dot on the Thread tab instead of
-  switching to it; the thread is redrawn when you click the tab.
+  switching to it; the thread is redrawn when you click the tab. The reply
+  box at the foot of the thread has the message box's controls: **kind**
+  (work, question, blocker, fyi), 📎 to attach a file or picture and 😀
+  for emoji. A reply in a channel must answer a message in that channel;
+  agents get a refusal otherwise, saying what to pass.
 - **The message menu.** Right-click any message (in a channel, a DM or a
   thread), or click its ⋯ (on hover beside "make a task"; always shown on
   a touch screen): Copy link to message; Copy link to thread, when it is in
@@ -217,7 +221,11 @@ untick that and pick some.
   only the posts whose thread mentions you: the post itself or any reply
   to it, an agent's direct message to you included. A line at the top says
   how many other posts are hidden; click it to show all again. Opening a
-  link to a message the filter hides turns it off. Neither box is saved;
+  link to a message the filter hides turns it off. The filter reaches into
+  the open thread too: it shows the first post, the replies that mention
+  you and your own, with a line saying how many are hidden; its **Show
+  all** shows that one thread whole, and the filter stays on. A link to a
+  hidden reply shows its thread whole too. Neither box is saved;
   each stays as you set it while you move between views. Supervisor
   plumbing is left out of the stream; its notices to you (escalations,
   budget halts, allowance warnings) are under **notices**.
@@ -256,10 +264,10 @@ untick that and pick some.
 - **Colors.** ⚙ Preferences has **Colors**: Match the system (the
   default), Light or Dark. It is kept in this browser like the other
   preferences, so a phone and a laptop can differ.
-- **Pictures and files.** Paste or drop a picture into the message box, or
-  use 📎. The file is kept in the team's `attachments/` folder and the
-  message carries its path, so agents can open it; pictures are shown in the
-  message.
+- **Pictures and files.** Paste or drop a picture into the message box or a
+  thread's reply box, or use its 📎. The file is kept in the team's
+  `attachments/` folder and the message carries its path, so agents can
+  open it; pictures are shown in the message.
 - **Artifacts.** File paths in messages become pills; clicking one opens it
   in the side panel, read-only: markdown rendered (or Raw), pictures shown,
   diffs coloured, directories listed. Anything in the team's own tree, its
@@ -287,8 +295,8 @@ untick that and pick some.
   open it, even if it is open now. Right-click a channel or conversation in
   the sidebar for **Mark unread**, **Mark read** (its threads too) and
   **Copy link**. What you have seen is kept in this browser.
-- **Emoji**: 😀 in the message box, or type `:` and a name (`:rocket:`), or
-  your system's picker.
+- **Emoji**: 😀 in the message box or a thread's reply box, or type `:` and
+  a name (`:rocket:`), or your system's picker.
 - **Long code blocks wrap** to the pane, as prose does, so one long line
   never widens a message or makes the pane scroll sideways. Copy still
   gives you the code as written.
@@ -394,7 +402,9 @@ untick that and pick some.
   drag it up to make the box taller and the messages above give way,
   between 44px and 70% of the window. Its height is kept in this browser
   with the other pane sizes, and a double-click on the edge resets it.
-  Thread reply boxes are not resized this way.
+  The thread reply box resizes the same way, between 44px and 60% of the
+  window, and stays at the foot of the thread pane while the thread
+  scrolls; its height is kept apart from the message box's.
 - **Search** (⌘K / Ctrl+K, with nothing selected in a text box) covers
   messages, tasks and the team's norms.
 - **Team wiki** opens the team's `NORMS.md` and every agent's saved memories

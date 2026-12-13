@@ -82,8 +82,20 @@ TOOLS = [
          "Read and clear messages other agents have sent you, oldest first. "
          "Check at the start of a task and again before reporting a task "
          "finished — a teammate may have answered your question while you "
-         "were working. If it says more are unread, call it again.",
-         {}),
+         "were working. If it says more are unread, call it again. With a "
+         "deep inbox, summary=true shows what is for you (direct messages, "
+         "posts that mention you, blockers) and counts the rest by channel; "
+         "ack_channel / ack_older_than then mark channel posts that did not "
+         "mention you read without showing them.",
+         {"summary": {"type": "boolean",
+                      "description": "Show direct messages, posts that mention you and "
+                                     "blockers; count the other channel posts by channel "
+                                     "and kind and leave them unread"},
+          "ack_channel": string("Mark this channel's unread posts that did not mention "
+                                "you read, unseen; '*' for every channel"),
+          "ack_older_than": string("Mark unread channel posts that did not mention you, "
+                                   "from before this time ('2026-12-11 09:00:00' or "
+                                   "'2026-12-11'), read, unseen")}),
     tool("list_teammates",
          "List your teammates (persistent peers you can message), their "
          "roles, and how busy each is, you included: working now or not, "
@@ -216,10 +228,59 @@ def _load_text(load: dict | None) -> str:
             f"{busy['day']:.0%} of the day")
 
 
-def _check_inbox(t: Transport) -> str:
+def _passive(m) -> bool:
+    """A channel post that did not mention its reader: the bulk of a deep
+    inbox, and what can be counted, or marked read, without being read."""
+    return bool(m.channel) and not m.wakes and m.kind != "blocker"
+
+
+def _check_inbox(t: Transport, a: dict | None = None) -> str:
+    a = a if isinstance(a, dict) else {}
     msgs = steer.already_read(_team_dir(t), t.me, t.fetch())
+    notes = []
+    chan = str(a.get("ack_channel") or "").strip().lstrip("#")
+    before = str(a.get("ack_older_than") or "").strip()
+    if chan or before:
+        # An agent 334 posts behind spent its turn reading them a few at a
+        # time, until its context ran out and the turn failed -- and the
+        # failed turn put them all back.
+        drop = [m for m in msgs if _passive(m) and (not chan or chan in ("*", m.channel))
+                and (not before or str(m.ts or "") < before)]
+        if drop and hasattr(t, "acknowledge") and callable(t.acknowledge):
+            t.acknowledge(drop)
+            gone = {id(m) for m in drop}
+            msgs = [m for m in msgs if id(m) not in gone]
+        notes.append(f"[marked {len(drop)} channel post(s) that did not mention you read, "
+                     f"unseen]")
+        if not a.get("summary"):
+            left = _counts(msgs)
+            return "\n".join(notes + ([f"[still unread: {left}]"] if left else ["[inbox empty]"]))
     if not msgs:
-        return "[inbox empty]"
+        return "\n".join(notes + ["[inbox empty]"])
+    if a.get("summary"):
+        rest = [m for m in msgs if _passive(m)]
+        msgs = [m for m in msgs if not _passive(m)]
+        if rest:
+            notes.append(f"[not shown, still unread: {_counts(rest)}. check_inbox() reads "
+                         f"them; check_inbox(ack_channel=...) marks a channel's read unseen]")
+        if not msgs:
+            return "\n".join(notes + ["[nothing for you directly]"])
+    text = _deliver(t, msgs)
+    return "\n".join(notes + [text]) if notes else text
+
+
+def _counts(msgs) -> str:
+    """'#billing: 12 work, 3 status; 1 direct' for a list of messages."""
+    by: dict[str, dict[str, int]] = {}
+    for m in msgs:
+        where = f"#{m.channel}" if m.channel else "direct"
+        by.setdefault(where, {})
+        by[where][m.kind] = by[where].get(m.kind, 0) + 1
+    return "; ".join(f"{w}: " + ", ".join(f"{n} {k}" for k, n in sorted(ks.items()))
+                     for w, ks in sorted(by.items()))
+
+
+def _deliver(t: Transport, msgs) -> str:
     # Oldest first, and only as many as fit inline; only those are marked
     # read, so the rest are still there on the next call.
     blocks = [m.render() for m in msgs]
@@ -942,7 +1003,7 @@ def main(transport: Transport, admin: bool = False):
         "post_to_channel": lambda a: _post_to_channel(transport, a),
         "list_channels": lambda a: _list_channels(transport),
         "broadcast": _broadcast,
-        "check_inbox": lambda a: _check_inbox(transport),
+        "check_inbox": lambda a: _check_inbox(transport, a),
         "list_teammates": lambda a: _list_teammates(transport),
         "record_review": lambda a: _record_review(transport, a),
         "list_reviews": lambda a: _list_reviews(transport, str(a.get("task_id") or "").strip()),

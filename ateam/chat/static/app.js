@@ -194,6 +194,7 @@ async function showMessage(id) {
   const v = viewOfMsg(m);
   if (!S.view || viewKey(S.view) !== viewKey(v)) await openView(v, { jump: false });
   if (m.thread) {
+    if ($("#only-me").checked && m.from !== "user" && !forMe(m)) S.threadAll = m.thread;
     await openThread(m.thread).catch(() => {});
     return flash($(`#drawer-thread .msg[data-id="${CSS.escape(id)}"]`));
   }
@@ -987,11 +988,14 @@ async function drawThread(id) {
   // Opened, as against drawn again because a reply arrived while it was open.
   const opening = S.thread !== id || $("#drawer").classList.contains("hidden") || $("#drawer-thread").classList.contains("hidden");
   if (S.thread !== id && S.view) remember(`${hashFor(S.view)}&thread=${enc(id)}`);
+  if (S.thread !== id && S.threadAll !== id) S.threadAll = null;     // "Show all" was for that thread
   S.thread = id;
   const box = $("#drawer-thread");
   const kept = box.querySelector(`.thread-compose[data-thread="${CSS.escape(id)}"]`);
   const pop = $("#mention-box");               // keep the popover out of what is re-rendered
   if (!kept && pop && pop.closest("#drawer")) { pop.classList.add("hidden"); $("#composer").insertBefore(pop, $("#composer").firstChild); S.ta = null; }
+  const emo = $("#emoji-box");
+  if (!kept && emo.closest("#drawer")) { emo.classList.add("hidden"); $("#composer .composer-row").appendChild(emo); }
   const { messages } = await api(`/api/messages?${q({ thread: id })}`);
   if (S.thread !== id) return;                 // another thread was opened meanwhile
   indexMsgs(messages); S.threadMsgs = messages;
@@ -1013,7 +1017,19 @@ async function drawThread(id) {
   }
   const where = root?.channel ? { channel: root.channel } : { to: (root?.from === "user" ? root?.to : root?.from) };
   const canReply = root && root.from !== "supervisor" && (root.channel || root.from === "user" || root.to === "user");
-  const html = messages.map((m) => (newAt && m.id === newAt ? `<div class="new-divider"><span>new</span></div>` : "") + msgHTML(m, { inThread: true })).join("");
+  // "only @me" reaches into the thread as well: the post it answers, the
+  // replies that mention you and your own, unless you asked for them all.
+  const onlyMe = $("#only-me").checked && S.threadAll !== id;
+  const shown = onlyMe ? messages.filter((m) => m.id === id || m.from === "user" || forMe(m)) : messages;
+  const others = messages.length - shown.length;
+  const newTs = newAt ? messages.find((m) => m.id === newAt)?.ts : null;
+  let divided = false;
+  const html = shown.map((m, i) => {
+    const divider = newTs && !divided && m.id !== id && m.ts >= newTs;
+    if (divider) divided = true;
+    return (divider ? `<div class="new-divider"><span>new</span></div>` : "") + msgHTML(m, { inThread: true })
+      + (i === 0 && others ? `<div class="collapsed-quiet" data-thread-all="1">Only what mentions you: ${others} other repl${others > 1 ? "ies" : "y"} hidden. Show all</div>` : "");
+  }).join("");
   // Looked for again now: the thread may have been drawn while this was
   // fetching (opened twice at once), and its reply box may have text in it.
   const here = kept || box.querySelector(`.thread-compose[data-thread="${CSS.escape(id)}"]`);
@@ -1022,10 +1038,13 @@ async function drawThread(id) {
     hydrateLinks(box);
   } else {
     box.innerHTML = `<div class="thread-msgs">${html}</div>` +
-      (canReply ? `<form class="thread-compose" data-thread="${esc(id)}" data-where='${esc(JSON.stringify(where))}'><textarea rows="2" placeholder="Reply in thread — Enter sends, Shift+Enter for a new line"></textarea>
-        <div class="composer-row"><span class="hint">${root.channel ? "mention to wake" : "wakes " + esc(where.to)}</span><button class="btn small">Reply</button></div></form>` : "");
+      (canReply ? `<form class="thread-compose" data-thread="${esc(id)}" data-where='${esc(JSON.stringify(where))}'><div class="splitter h composer-grip" data-split="thread" title="Drag up to make the box taller; double-click to reset"></div><textarea rows="2" placeholder="Reply in thread — Enter sends, Shift+Enter for a new line"></textarea>
+        <div class="composer-row"><select class="kind" title="Kind">${$("#kind").innerHTML}</select>
+          <button type="button" class="icon" data-attach title="Attach a file or picture (or paste / drop one into the box)">📎</button>
+          <button type="button" class="icon" data-emoji title="Emoji (or type :name)">😀</button>
+          <span class="hint">${root.channel ? "mention to wake" : "wakes " + esc(where.to)}</span><button class="btn small">Reply</button></div></form>` : "");
     const ta = box.querySelector(".thread-compose textarea");
-    if (ta) ta.value = S.drafts[threadDraftKey(id)] || "";
+    if (ta) { ta.value = S.drafts[threadDraftKey(id)] || ""; ta.style.height = LAYOUT.thread ? LAYOUT.thread + "px" : ""; }
     hydrateLinks(box);
   }
   openDrawer("thread");
@@ -1086,8 +1105,7 @@ async function openActivity(agent) {
 
 // --- posting ------------------------------------------------------------------------
 
-async function send(content, where, thread) {
-  const kind = thread ? "work" : $("#kind").value;
+async function send(content, where, thread, kind = $("#kind").value) {
   const r = await api("/api/post", { ...where, content, thread, kind });
   const idle = S.state && !S.state.supervisor ? " — but no supervisor is running, so nothing wakes until you Start team" : "";
   if (r.woke) toast((r.woke.length ? `woke ${r.woke.join(", ")}` : "posted — nobody mentioned, so nobody was woken") + (r.woke.length ? idle : ""));
@@ -1134,17 +1152,23 @@ function insertAtCursor(ta, text) {
   ta.value = ta.value.slice(0, pos) + text + ta.value.slice(pos);
   ta.selectionStart = ta.selectionEnd = pos + text.length; ta.focus();
 }
-$("#emoji").onclick = () => {
-  const box = $("#emoji-box");
-  if (!box.classList.contains("hidden")) return box.classList.add("hidden");
+// The message box and a thread's reply box share one picker, moved to the
+// box whose 😀 was pressed.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("#emoji, [data-emoji]"); if (!btn) return;
+  const box = $("#emoji-box"); const row = btn.closest(".composer-row");
+  if (!box.classList.contains("hidden") && box.parentElement === row) return box.classList.add("hidden");
+  if (box.parentElement !== row) row.appendChild(box);
+  S.emojiTa = btn.closest("form").querySelector("textarea");
   box.innerHTML = EMOJI.map(([n, e]) => `<button type="button" class="emo" title=":${n}:" data-emo="${e}">${e}</button>`).join("");
   box.classList.remove("hidden");
-};
+});
 $("#emoji-box").addEventListener("click", (e) => {
   const b = e.target.closest("[data-emo]"); if (!b) return;
-  insertAtCursor($("#input"), b.dataset.emo); $("#emoji-box").classList.add("hidden");
+  const ta = S.emojiTa && document.body.contains(S.emojiTa) ? S.emojiTa : $("#input");
+  insertAtCursor(ta, b.dataset.emo); $("#emoji-box").classList.add("hidden");
 });
-document.addEventListener("mousedown", (e) => { if (!e.target.closest("#emoji-box, #emoji")) $("#emoji-box").classList.add("hidden"); });
+document.addEventListener("mousedown", (e) => { if (!e.target.closest("#emoji-box, #emoji, [data-emoji]")) $("#emoji-box").classList.add("hidden"); });
 
 // The box being typed in -- the message box or a thread's reply box. The
 // suggestion popover moves to whichever it is.
@@ -1395,6 +1419,7 @@ document.addEventListener("click", async (e) => {
   if (f) return openArtifact(f.dataset.path);
   if (e.target.closest("[data-unhide]")) { $("#show-quiet").checked = true; return renderMessages(); }
   if (e.target.closest("[data-show-all]")) { $("#only-me").checked = false; return renderMessages(); }
+  if (e.target.closest("[data-thread-all]")) { S.threadAll = S.thread; return openThread(S.thread).catch(() => {}); }
   const model = e.target.closest(".model[data-agent]");
   if (model) return modelModal(model.dataset.agent);
   const ag = e.target.closest("#agents li[data-agent]");
@@ -1405,7 +1430,8 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("submit", async (e) => {
   const form = e.target.closest(".thread-compose"); if (!form) return;
   e.preventDefault(); const ta = form.querySelector("textarea"); const text = ta.value.trim(); if (!text) return;
-  try { await send(text, JSON.parse(form.dataset.where), form.dataset.thread); ta.value = ""; keepThreadDraft(ta); }
+  const kind = form.querySelector(".kind");
+  try { await send(text, JSON.parse(form.dataset.where), form.dataset.thread, kind.value); ta.value = ""; kind.value = "work"; keepThreadDraft(ta); }
   catch (err) { toast(err.message, true); }
 });
 $("#open-panel").onclick = () => {
@@ -1435,8 +1461,15 @@ async function uploadFiles(files, ta = $("#input")) {
     } catch (err) { toast(err.message, true); }
   }
 }
-$("#attach").onclick = () => $("#attach-file").click();
-$("#attach-file").onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ""; };
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("#attach, [data-attach]"); if (!btn) return;
+  S.attachTa = btn.closest("form").querySelector("textarea");
+  $("#attach-file").click();
+});
+$("#attach-file").onchange = (e) => {
+  const ta = S.attachTa && document.body.contains(S.attachTa) ? S.attachTa : $("#input");
+  uploadFiles([...e.target.files], ta); e.target.value = "";
+};
 document.addEventListener("paste", (e) => {
   const ta = e.target.closest?.("#input, .thread-compose textarea"); if (!ta) return;
   const files = [...(e.clipboardData?.files || [])];
@@ -1458,7 +1491,11 @@ function closeDrawer() {
 $("#drawer-close").onclick = closeDrawer;
 $("#team").onchange = (e) => { S.team = e.target.value; openTeam(); };
 $("#show-quiet").onchange = renderMessages;
-$("#only-me").onchange = renderMessages;
+$("#only-me").onchange = () => {
+  renderMessages();
+  S.threadAll = null;
+  if (S.thread) { if (threadShown()) openThread(S.thread).catch(() => {}); else S.threadStale = S.thread; }
+};
 $("#show-done").onchange = renderTasks;
 $("#archived-toggle").onclick = () => { save("agychat.showArchived", !load("agychat.showArchived", false)); renderSidebar(); };
 $("#sup-start").onclick = async () => { try { const r = await api("/api/supervisor", { action: "start" }); toast(r.started ? `supervisor started (pid ${r.pid})` : r.reason); setTimeout(refreshState, 1500); } catch (e) { toast(e.message, true); } };
@@ -1790,18 +1827,29 @@ function applyLayout() {
   $(".left .discourse").style.flex = LAYOUT.ops ? `0 0 ${LAYOUT.ops}%` : "";
   $(".left .ops").style.flex = LAYOUT.ops ? "1 1 0" : "";
   $("#input").style.height = LAYOUT.composer ? LAYOUT.composer + "px" : "";
+  const reply = $("#drawer-thread .thread-compose textarea");
+  if (reply) reply.style.height = LAYOUT.thread ? LAYOUT.thread + "px" : "";
 }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 document.addEventListener("mousedown", (e) => {
   const sp = e.target.closest(".splitter"); if (!sp) return;
   e.preventDefault();
   const which = sp.dataset.split; const left = $(".left").getBoundingClientRect();
-  // The message box grows from its top edge, upward: its bottom is the
+  // A message box grows from its top edge, upward: its bottom is the
   // bottom of the window, so a handle there had no room to move.
-  const startY = e.clientY, startH = $("#input").offsetHeight;
-  sp.classList.add("active"); document.body.classList.add("dragging", ["ops", "composer"].includes(which) ? "row" : "col");
+  const ta = which === "thread" ? sp.parentElement.querySelector("textarea") : $("#input");
+  const startY = e.clientY, startH = ta?.offsetHeight || 0;
+  sp.classList.add("active"); document.body.classList.add("dragging", ["ops", "composer", "thread"].includes(which) ? "row" : "col");
   const move = (ev) => {
     if (which === "composer") LAYOUT.composer = clamp(startH + startY - ev.clientY, 44, Math.round(innerHeight * 0.7));
+    if (which === "thread") {
+      // The reply box ends the thread's scrolling pane: scroll by what it
+      // grew, so its bottom stays put and its top follows the pointer.
+      const before = ta.offsetHeight;
+      LAYOUT.thread = clamp(startH + startY - ev.clientY, 44, Math.round(innerHeight * 0.6));
+      ta.style.height = LAYOUT.thread + "px";
+      $("#drawer-thread").scrollTop += ta.offsetHeight - before;
+    }
     if (which === "left") LAYOUT.left = clamp(ev.clientX - left.left, 180, Math.min(640, innerWidth - 420));
     if (which === "drawer") LAYOUT.drawer = clamp(innerWidth - ev.clientX, 300, Math.min(1000, innerWidth - 480));
     if (which === "ops") LAYOUT.ops = clamp((ev.clientY - left.top) / left.height * 100, 12, 88);

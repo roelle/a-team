@@ -151,6 +151,11 @@ def handlers(store: MemoryStore, team=None) -> dict:
         if trig:
             msg += (f"\n[it comes up before {'; '.join(trig)}, and is not loaded "
                     f"on a wake]")
+            for t, n in triggers.crowded(team, store.agent, trig) if team else []:
+                msg += (f"\n[{n} of your memories come up on every {t} call, and one "
+                        f"held call shows the {triggers.config(team)['max_memories']} that "
+                        f"name it most exactly: name what this one is about, like "
+                        f"'{t}(pattern)', so it is the one shown when it matters]")
         if conflicts:
             conflict_lines = "\n".join(f"- '{c['name']}': {c['reason']}" for c in conflicts)
             msg += (
