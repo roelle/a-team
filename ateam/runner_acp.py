@@ -325,6 +325,12 @@ class AcpRunner(Runner):
         cwd = spaces[0] if spaces else str(Path.cwd())
         texts, calls, usage = [], {}, {"turn": None, "used": None, "cost": None}
         state = {"session": None, "replaying": False, "unavailable_team_tools": []}
+        notice: str | None = None
+
+        def _out(result: str) -> str:
+            if notice:
+                return f"{notice}\n\n{result}" if result.strip() else f"{notice}"
+            return result
         conn = _Conn(self._argv(), self._env(agent, cwd), cwd)
 
         def on_message(m: dict) -> None:
@@ -352,6 +358,11 @@ class AcpRunner(Runner):
                 self.reset(agent)
                 conv = None
                 message = f"{notice}\n\n{message}"
+                try:
+                    self.observer.record_event("session_retired", agent=agent,
+                                               reason=notice)
+                except Exception:
+                    pass
             elif conv:
                 try:
                     if "resume" in session_caps:
@@ -382,7 +393,7 @@ class AcpRunner(Runner):
             state["session"] = conv
             err = self._set_model(conn, conv, res, model, deadline, on_message)
             if err:
-                return err
+                return _out(err)
             text = message
             if fresh:
                 text = (persona.brief(agent, agents, self.scopes.shared_dir())
@@ -403,20 +414,20 @@ class AcpRunner(Runner):
                     continue
                 if m is None:
                     tail = " | ".join(conn.stderr[-3:])
-                    return f"[error: {self.label} exited mid-turn{': ' + tail if tail else ''}]"
+                    return _out(f"[error: {self.label} exited mid-turn{': ' + tail if tail else ''}]")
                 if m.get("id") == rid and "method" not in m:
                     if "error" in m:
                         e = m["error"] if isinstance(m["error"], dict) else {"message": m["error"]}
-                        return f"[error: {self.label}: {e.get('message') or e}]"
+                        return _out(f"[error: {self.label}: {e.get('message') or e}]")
                     result = m.get("result") or {}
                 else:
                     on_message(m)
         except AcpError as e:
-            return f"[error: {self.label}: {e}]"
+            return _out(f"[error: {self.label}: {e}]")
         except RuntimeError as e:
-            return f"[error: {self.label}: {e}]"
+            return _out(f"[error: {self.label}: {e}]")
         except queue.Empty:
-            return f"[error: {self.label} did not answer within {self.timeout:.0f}s]"
+            return _out(f"[error: {self.label} did not answer within {self.timeout:.0f}s]")
         finally:
             conn.close()
 
@@ -424,19 +435,19 @@ class AcpRunner(Runner):
         usage["turn"] = (result or {}).get("usage")
         self._record(agent, conv, model, t0, usage)
         if cancel.is_set():
-            return "[error: turn cancelled]"
+            return _out("[error: turn cancelled]")
         if result is None or stop == "cancelled":
             # Not the word with_retry waits out: this turn had its time,
             # unless it spent it being refused for capacity.
-            return f"[error: the turn ran past {self.timeout:.0f}s{capacity_note(conn.stderr)}]"
+            return _out(f"[error: the turn ran past {self.timeout:.0f}s{capacity_note(conn.stderr)}]")
         if stop == "refusal":
-            return f"[error: {self.label}: the model refused to continue]"
+            return _out(f"[error: {self.label}: the model refused to continue]")
         unavailable = state.get("unavailable_team_tools", [])
         if unavailable:
             tools = ", ".join(sorted(set(unavailable)))
-            return (f"[error: {self.label} session {conv} has no team tools;"
-                    f" {agent} tried to call {tools} but they are unavailable]")
-        return "".join(texts).strip()
+            return _out(f"[error: {self.label} session {conv} has no team tools;"
+                        f" {agent} tried to call {tools} but they are unavailable]")
+        return _out("".join(texts).strip())
 
     def _set_model(self, conn, conv, res, model, deadline, on_message) -> str | None:
         """Put the session on `model` if it is not on it. An error to return,
