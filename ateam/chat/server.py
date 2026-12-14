@@ -198,6 +198,7 @@ class App:
         news = self.news(rec, handles)
         return {"team": team, "author": self.author, "member": bool(self.person),
                 "operator": rec.operator(), "operator_author": self.owner,
+                "operator_leading_only": rec.operator_leading_only(),
                 "mentions_of_user": news["mentions"], "latest": news["latest"],
                 "thread_latest": news["threads"],
                 "my_handles": sorted(handles),
@@ -223,12 +224,13 @@ class App:
         channel stays marked while a thread in it is unread. So what arrived
         while nobody was looking still shows. Worked out once per change to
         the record, not once per request."""
-        sig = (rec.bus_signature(), frozenset(handles))
+        sig = (rec.bus_signature(), frozenset(handles), rec.operator_leading_only())
         cache = self._news_cache
         hit = cache.get(str(rec.team_dir))
         if hit and hit[0] == sig:
             return hit[1]
         said = _handles_re(handles)
+        lead = rec.operator_leading_only()
         # Whether each message mentions you, remembered: reading every
         # message's text again for each new one cost more than all the rest.
         memo_handles, memo = self._mention_memo.get(str(rec.team_dir), (None, {}))
@@ -251,10 +253,10 @@ class App:
             latest[key] = m.get("ts")
             if frm == "supervisor":
                 continue
-            mk = (m.get("id"), hash(m.get("content") or ""))
+            mk = (m.get("id"), hash(m.get("content") or ""), lead)
             hit = memo.get(mk)
             if hit is None:
-                hit = memo[mk] = mentions_me(m, handles, said)
+                hit = memo[mk] = mentions_me(m, handles, said, lead)
             if hit or (not m.get("channel") and m.get("to") == "user"):
                 mentions[key] = m.get("ts")
             if m.get("thread") and m.get("kind") not in QUIET_KINDS:
@@ -691,16 +693,17 @@ def _handles_re(handles: set[str]):
     return re.compile(r"(?<![\w@])@(?:" + alts + r")(?![\w-]|\.\w)", re.I) if alts else None
 
 
-def mentions_me(m: dict, handles: set[str], said=None) -> bool:
+def mentions_me(m: dict, handles: set[str], said=None, leading_only: bool = False) -> bool:
     """Whether a message mentions you: an @ of one of your handles in it,
     or recorded so when it was posted. The text is read too, because what
     was recorded depends on the code the agent posted with and the roster
-    then. A handle inside code is not a mention (channels.prose), and a
-    record made from one, before code was left out, is not believed."""
+    then. A handle inside code or a quoted line is not a mention
+    (channels.prose), nor, with `leading_only`, one after the post's
+    opening; a record made from one of those is not believed."""
     from ateam import channels
     said = said if said is not None else _handles_re(handles)
     text = m.get("content") or ""
-    if said and said.search(channels.prose(text)):
+    if said and said.search(channels.leading(text) if leading_only else channels.prose(text)):
         return True
     return "user" in (m.get("mentions") or []) and not (said and said.search(text))
 

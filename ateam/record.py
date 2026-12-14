@@ -148,6 +148,12 @@ class Record:
         from . import roster as roster_lib
         return roster_lib.operator(self.roster())
 
+    def operator_leading_only(self) -> bool:
+        """Whether only a handle a post opens with mentions the operator
+        (the roster's "operator_mention_position": "leading_only")."""
+        from . import channels
+        return channels.operator_leading_only(self.roster())
+
     # --- what was said -----------------------------------------------------------
 
     def bus(self) -> list[dict]:

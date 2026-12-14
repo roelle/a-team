@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.34.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.34.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -2008,6 +2008,17 @@ to a person's name write as that person, so the message is from `claude`,
 not `user`. It is not taken for your word by the review gate, the operator
 predictions, or Waiting on you.
 
+**Talking about you is not talking to you.** A handle in backticks, or on a
+line quoted with `>`, mentions nobody: a quoted draft or a pasted log names
+handles without calling anyone. A team whose agents often write *about* you
+(a byline, an owner field, "start the post with @Matt") can set
+`"operator_mention_position": "leading_only"`: then only the handles a post
+opens with (`@Matt`, or `@qa, @Matt:`) mention you, in the post's record, in
+the app's @ marks, and for `operator_predictions.require`. Agents are still
+mentioned anywhere. `"operator_mention_refuse": true` also refuses an agent's
+post that names you after its opening, and tells it to use backticks or
+start the post with your handle.
+
 **Archive and delete.** `actions.archive_channel` makes a channel read-only
 and takes it out of every agent's `list_channels`. `actions.delete_channel`
 also hides its history from clients. The messages stay in `bus.jsonl`,
@@ -2527,7 +2538,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.34.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.0"
 python -m ateam.supervisor --version
 ```
 

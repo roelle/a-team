@@ -7,6 +7,33 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.35.0] - 2026-12-14
+
+### Changed
+- **A line quoted with `>` mentions nobody.** Like a handle in backticks,
+  a handle on a quoted line no longer wakes an agent, marks the operator in
+  the app, or counts as a message to the operator for predictions. A
+  mention recorded from one before this release is no longer believed by
+  the app. Protective, so minor: quoting is not addressing.
+
+### Added
+- **`"operator_mention_position": "leading_only"`** (downstream ask #28;
+  default off): only the handles a post opens with mention the operator,
+  wherever that is decided: when the post is recorded, in the app's @ marks
+  (server and page), and in `operator_predictions.require`. Agents are
+  still mentioned anywhere. **`"operator_mention_refuse": true`** also
+  refuses an agent's post that names the operator after its opening, and
+  says to use backticks or start the post with the handle. Downstream's
+  case: 80-90 channel posts in two months named the operator mid-text
+  while talking about them (a quoted draft, a byline, a person chip, an
+  owner field, advice to "start the post with @operator"). Each one
+  notified the operator and, with `require`, needed a prediction. All five
+  of their examples are tests (`evals/test_operator_mentions.py`): quotes
+  alone catch two, and `leading_only` catches all five.
+  To their open question: yes, a direct message between agents that names
+  the operator marked that conversation with an @ in the app. With
+  `leading_only` it does so only when the message opens with the handle.
+
 ## [4.34.0] - 2026-12-14
 
 ### Added
@@ -2047,7 +2074,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.34.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.35.0...HEAD
+[4.35.0]: https://github.com/roelle/a-team/compare/v4.34.0...v4.35.0
 [4.34.0]: https://github.com/roelle/a-team/compare/v4.33.0...v4.34.0
 [4.33.0]: https://github.com/roelle/a-team/compare/v4.32.0...v4.33.0
 [4.32.0]: https://github.com/roelle/a-team/compare/v4.31.0...v4.32.0

@@ -52,6 +52,8 @@ _MENTION = re.compile(r"(?<![\w@])@([A-Za-z0-9](?:[\w-]|\.(?=\w))*)")
 # A fenced block (to its end, or the message's if it never closes) and an
 # inline span on one line.
 _CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`", re.S)
+_QUOTED = re.compile(r"^[ \t]*>.*$", re.M)
+_LEADING = re.compile(r"@[A-Za-z0-9](?:[\w-]|\.(?=\w))*[,:;.!?]*")
 
 
 class ChannelError(ValueError):
@@ -293,10 +295,28 @@ def of(team_dir, agent: str) -> list[str]:
 
 
 def prose(content: str) -> str:
-    """`content` without its code: what is in backticks is written about,
-    not said. A note on how mentions work, or a pasted log, names handles
-    without calling anyone."""
-    return _CODE.sub(" ", content or "")
+    """`content` without its code or quoted lines: what is in backticks is
+    written about, not said, and a line quoted with ">" is someone else's
+    words. A note on how mentions work, a pasted log, or a draft reply quoted
+    for review names handles without calling anyone."""
+    return _QUOTED.sub(" ", _CODE.sub(" ", content or ""))
+
+
+def leading(content: str) -> str:
+    """The @handles a post opens with, before its first other word: who it
+    is addressed to, as opposed to whom it talks about."""
+    out = []
+    for word in prose(content).split():
+        if not _LEADING.fullmatch(word):
+            break
+        out.append(word)
+    return " ".join(out)
+
+
+def operator_leading_only(doc: dict) -> bool:
+    """The roster's "operator_mention_position": "leading_only": an operator
+    handle is a mention only where the post opens with it."""
+    return isinstance(doc, dict) and doc.get("operator_mention_position") == "leading_only"
 
 
 def handles_in(content: str) -> list[str]:
@@ -305,26 +325,38 @@ def handles_in(content: str) -> list[str]:
 
 
 def mentioned(content: str, channel_members: list[str], roster: list[str],
-              aliases: dict[str, str] | None = None) -> set[str]:
+              aliases: dict[str, str] | None = None, operator_leading_only: bool = False) -> set[str]:
     """Who a post mentions: named agents on the roster, @here, @all, and
     "user" for @user or an operator handle. A name may drop the team prefix or its
     case (@Ada wakes at-Ada) when that leaves exactly one agent it can mean,
-    or be an agent's alias. "user" is never woken; the caller sees to that."""
+    or be an agent's alias. "user" is never woken; the caller sees to that.
+    With `operator_leading_only`, the operator is mentioned only by a handle
+    the post opens with (leading())."""
     out: set[str] = set()
     known = set(roster)
+    opening = set(_MENTION.findall(leading(content))) if operator_leading_only else None
     for name in handles_in(content):
         low = name.lower()
         if low == "here":
             out |= set(channel_members)
         elif low in ("all", "everyone", "channel"):
             out |= known
-        elif low == "user":
-            out.add("user")
         else:
-            agent = roster_lib.resolve_name(name, roster, aliases)
-            if agent:
-                out.add(agent)
+            who = "user" if low == "user" else roster_lib.resolve_name(name, roster, aliases)
+            if who == "user" and opening is not None and name not in opening:
+                continue                      # talked about, not to
+            if who:
+                out.add(who)
     return out
+
+
+def operator_named_mid_text(content: str, doc: dict) -> list[str]:
+    """Operator handles a post names after its opening, outside code and
+    quotes: the ones "operator_mention_refuse" refuses."""
+    opening = set(_MENTION.findall(leading(content)))
+    aliases = roster_lib.aliases(doc)
+    return [h for h in handles_in(content) if h not in opening
+            and (h.lower() == "user" or aliases.get(h.lower()) == "user")]
 
 
 def post(transport, team_dir, channel: str, content: str, kind: str = "work",
@@ -347,7 +379,8 @@ def post(transport, team_dir, channel: str, content: str, kind: str = "work",
     if thread:
         _check_thread(team_dir, chan, thread)
     roster = _roster_agents(team_dir)
-    named = mentioned(content, chan_members, roster, roster_lib.aliases(doc)) - {who}
+    named = mentioned(content, chan_members, roster, roster_lib.aliases(doc),
+                      operator_leading_only(doc)) - {who}
     listening = (set(load(team_dir).get(chan, {}).get("wake") or ()) & set(chan_members)) - {who}
     woke = (named - {"user"} - persons) | listening     # a person is shown it, never woken
     recipients = sorted((set(chan_members) | woke) - {who, "user"} - persons)

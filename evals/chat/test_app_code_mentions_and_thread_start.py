@@ -115,8 +115,9 @@ def test_a_mention_recorded_from_code_is_not_believed():
 
 def test_the_page_leaves_code_out_too():
     app = (ROOT / "ateam/chat/static/app.js").read_text()
-    assert "const prose = (s) => (s || \"\").replace(CODE_RE, \" \");" in app
-    assert "if (namesMe(prose(m.content))) return true;" in app
+    assert "const prose = (s) => (s || \"\").replace(CODE_RE, \" \").replace(QUOTED_RE, \" \");" in app
+    assert "const QUOTED_RE = /^[ \\t]*>.*$/gm;" in app            # and quoted lines (4.35.0)
+    assert "namesMe(S.state?.operator_leading_only ? leading(m.content) : prose(m.content))" in app
     assert "(m.mentions || []).includes(\"user\") && !namesMe(m.content || \"\")" in app
 
 

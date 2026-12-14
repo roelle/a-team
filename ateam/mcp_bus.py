@@ -854,8 +854,16 @@ def _post_to_channel(t: Transport, a: dict) -> str:
     thread = a.get("thread").strip() if isinstance(a.get("thread"), str) and a.get("thread").strip() else None
     task_id = a.get("task_id").strip() if isinstance(a.get("task_id"), str) else None
     td = _team_dir(t)
+    doc = channels._roster_doc(td)
+    if doc.get("operator_mention_refuse"):
+        mid = channels.operator_named_mid_text(content, doc)
+        if mid:
+            return (f"[refused: @{mid[0]} in the middle of a post reads as calling the operator. "
+                    f"If you are writing about them, put it in backticks (`@{mid[0]}`); if this "
+                    f"is for them, start the post with @{mid[0]}]")
     to_operator = "user" in channels.mentioned(
-        content, [], channels._roster_agents(td), roster_lib.aliases(channels._roster_doc(td)))
+        content, [], channels._roster_agents(td), roster_lib.aliases(doc),
+        channels.operator_leading_only(doc))
     predicted, refusal = _prediction(t, a, required=to_operator)
     if refusal:
         return refusal

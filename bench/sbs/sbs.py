@@ -97,6 +97,29 @@ def team_spend(team: Path, since: str, until: str) -> float:
     return total
 
 
+_PRICES: dict = {}
+
+
+def priced(model: str, turns: list[dict]) -> float | None:
+    """The run's tokens at OpenRouter's list prices: a cross-check on the
+    key's bill, and the only measure while other spending shares the key."""
+    mid = model.removeprefix(OR)
+    if not _PRICES:
+        with urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=30) as r:
+            for m in json.load(r)["data"]:
+                _PRICES[m["id"]] = {k: float(v) for k, v in (m.get("pricing") or {}).items()
+                                    if isinstance(v, (str, int, float)) and str(v).replace(".", "", 1).isdigit()}
+    p = _PRICES.get(mid)
+    if not p:
+        return None
+    total = 0.0
+    for t in turns:
+        total += (t.get("input_tokens") or 0) * p.get("prompt", 0)
+        total += (t.get("cache_read_tokens") or 0) * p.get("input_cache_read", p.get("prompt", 0))
+        total += (t.get("output_tokens") or 0) * p.get("completion", 0)
+    return round(total, 4)
+
+
 def now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -196,7 +219,8 @@ def run_one(task: dict, arm_name: str) -> dict:
         except Exception as e:  # noqa: BLE001 -- a runner that throws is a failed wake
             reply = f"[error: {type(e).__name__}: {e}]"
         replies.append(reply[-600:])
-        if DONE in reply and not reply.startswith("[error"):
+        said_done = DONE in reply and not reply.startswith("[error")
+        if said_done:
             break
         message = NUDGE
     minutes = round((time.monotonic() - t0) / 60, 1)
@@ -204,12 +228,13 @@ def run_one(task: dict, arm_name: str) -> dict:
     end, after = now(), key_usage()
     others = team_spend(THESEUS, start, end)
 
+    said_done = locals().get("said_done", False)
     events = [json.loads(l) for l in (team / "events.jsonl").read_text().splitlines()] \
         if (team / "events.jsonl").exists() else []
     turns = [e for e in events if e.get("event") == "turn"]
     row = {"task": task["id"], "arm": arm_name, "model": arm["model"], "runner": arm["runner"],
            "run": name, "start": start, "minutes": minutes, "wakes": wakes,
-           "done_said": any(DONE in r for r in replies),
+           "done_said": said_done,
            "cost": round(after - before - others, 4), "key_delta": round(after - before, 4),
            "others": round(others, 4),
            "tool_calls": sum(1 for e in events if e.get("event") == "tool_call"),
@@ -217,6 +242,7 @@ def run_one(task: dict, arm_name: str) -> dict:
            "tokens": {k: sum((t.get(k) or 0) for t in turns)
                       for k in ("input_tokens", "cache_read_tokens", "output_tokens")},
            "harness_cost": round(sum((t.get("cost_usd") or 0) for t in turns), 4),
+           "priced": priced(arm["model"], turns),
            "handovers": sum(1 for e in events if e.get("event") == "handover"),
            "replies": replies}
     row.update(grade(task, repo))

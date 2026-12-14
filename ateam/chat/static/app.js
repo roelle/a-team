@@ -228,12 +228,22 @@ function byOperator(author) {
 // A handle in backticks is written about, not called: `@roelle` in a note on
 // how mentions work is no mention, including one recorded as such before
 // code was left out.
+// A line quoted with ">" is someone else's words, so no mention either; and
+// on a team with "operator_mention_position": "leading_only", only the
+// handles a post opens with are (channels.prose and channels.leading).
 const CODE_RE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
-const prose = (s) => (s || "").replace(CODE_RE, " ");
+const QUOTED_RE = /^[ \t]*>.*$/gm;
+const prose = (s) => (s || "").replace(CODE_RE, " ").replace(QUOTED_RE, " ");
+const LEADING_RE = /^@[A-Za-z0-9](?:[\w-]|\.(?=\w))*[,:;.!?]*$/;
+function leading(s) {
+  const out = [];
+  for (const w of prose(s).split(/\s+/).filter(Boolean)) { if (!LEADING_RE.test(w)) break; out.push(w); }
+  return out.join(" ");
+}
 const namesMe = (text) => [...text.matchAll(HANDLE_RE)].some((x) => myHandles().has(x[1].toLowerCase()));
 function mentionsMe(m) {
   if (m.from === "user") return false;
-  if (namesMe(prose(m.content))) return true;
+  if (namesMe(S.state?.operator_leading_only ? leading(m.content) : prose(m.content))) return true;
   return (m.mentions || []).includes("user") && !namesMe(m.content || "");
 }
 // Addressed to you: an @mention, or an agent's direct message.
