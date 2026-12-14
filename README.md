@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.29.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.30.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.29.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.30.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -1947,6 +1947,23 @@ anyone. You stay `user` on the bus, which the review gate and the episode
 logic key on. A name, an alias and an operator handle must each mean one
 thing, ignoring case; the roster refuses one that would mean two.
 
+The roster's `people` are everyone else the team may write to: a colleague
+of yours, or someone else's assistant.
+
+```json
+{"people": [{"name": "Claude", "handles": ["claude"], "about": "Matt's colleague, an AI"}]}
+```
+
+Each has a mailbox under its name in lower case (`claude`).
+`send_to_teammate(to="Claude")` and `@Claude` in a channel reach it, and
+agents are told in their brief who it is and that it is not you. Nothing
+wakes a person: `Record(team_dir).mail("claude", since=...)` is how they
+catch up, with direct messages to them, posts that mention them, and replies
+in threads they started. `actions.post` and `actions.dm` with `author` set
+to a person's name write as that person, so the message is from `claude`,
+not `user`. It is not taken for your word by the review gate, the operator
+predictions, or Waiting on you.
+
 **Archive and delete.** `actions.archive_channel` makes a channel read-only
 and takes it out of every agent's `list_channels`. `actions.delete_channel`
 also hides its history from clients. The messages stay in `bus.jsonl`,
@@ -2466,7 +2483,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.29.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.30.0"
 python -m ateam.supervisor --version
 ```
 

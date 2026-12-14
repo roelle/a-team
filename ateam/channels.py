@@ -332,24 +332,25 @@ def post(transport, team_dir, channel: str, content: str, kind: str = "work",
          author: str | None = None, predicted: str | None = None) -> dict:
     """Post as `transport.me`. Returns {"id", "channel", "woke": [...]}.
 
-    An agent may post only to a channel it belongs to; the user may post
-    anywhere. @all reaches roster agents outside the channel too: they get a
+    An agent may post only to a channel it belongs to; the user and the
+    roster's people may post anywhere. @all reaches roster agents outside the channel too: they get a
     copy, which wakes them.
     """
     chan = (channel or "").strip().lstrip("#")
     who = transport.me
     chan_members = members(team_dir, chan)
-    if who != "user" and who not in chan_members:
+    doc = _roster_doc(team_dir)
+    persons = roster_lib.person_ids(doc)
+    if who != "user" and who not in persons and who not in chan_members:
         raise ChannelError(f"{who} is not in #{chan}; members: "
                            f"{', '.join(chan_members) or 'nobody'}")
     if thread:
         _check_thread(team_dir, chan, thread)
-    doc = _roster_doc(team_dir)
     roster = _roster_agents(team_dir)
     named = mentioned(content, chan_members, roster, roster_lib.aliases(doc)) - {who}
     listening = (set(load(team_dir).get(chan, {}).get("wake") or ()) & set(chan_members)) - {who}
-    woke = (named - {"user"}) | listening
-    recipients = sorted((set(chan_members) | woke) - {who, "user"})
+    woke = (named - {"user"} - persons) | listening     # a person is shown it, never woken
+    recipients = sorted((set(chan_members) | woke) - {who, "user"} - persons)
     params = inspect.signature(transport.post).parameters
     extra = {"predicted": predicted} if predicted and any(
         p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()) else {}

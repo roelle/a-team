@@ -220,6 +220,26 @@ class Record:
             return sorted(found, key=lambda p: (0 if "user" in p else 1, p))
         return list(self._from_bus("conversations", pairs))
 
+    def mail(self, who: str, since: str | None = None) -> list[dict]:
+        """What reached `who`, a person on the roster's `people` (or "user"):
+        direct messages to them, posts that mention them, and replies in
+        threads they started, oldest first; only those after `since` (a
+        message id or a "YYYY-MM-DD HH:MM:SS" time) when given. Nothing wakes
+        a person, so this is how they catch up."""
+        rows = self.bus()
+        mine = {r.get("id") for r in rows if r.get("from") == who}
+        out = [r for r in rows if r.get("from") != who and (
+            r.get("to") == who or who in (r.get("mentions") or ())
+            or (r.get("thread") and r.get("thread") in mine))]
+        if since:
+            ids = [r.get("id") for r in rows]
+            if since in ids:
+                after = {r.get("id") for r in rows[ids.index(since) + 1:]}
+                out = [r for r in out if r.get("id") in after]
+            else:
+                out = [r for r in out if str(r.get("ts") or "") > since]
+        return out
+
     def thread(self, root_id: str) -> list[dict]:
         rows = self.bus()
         return [r for r in rows if r.get("id") == root_id or r.get("thread") == root_id]

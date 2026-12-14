@@ -147,6 +147,8 @@ def normalize(doc: dict, source: str = "roster") -> dict:
     out["agents"] = normalize_agents(doc.get("agents"), source)
     if doc.get("operator") is not None:
         out["operator"] = _normalize_operator(doc["operator"], source)
+    if doc.get("people") is not None:
+        out["people"] = _normalize_people(doc["people"], source)
     _check_handles(out, source)
     return out
 
@@ -164,6 +166,10 @@ def normalize(doc: dict, source: str = "roster") -> dict:
 # They stay "user" on the bus -- the review gate and the episode logic key on
 # it -- but agents are told who that is, can address them by a handle, and an
 # @handle in a channel is recorded as a mention of the user.
+#
+# The roster's `people` are everyone else the team may write to (see people()):
+#
+#     "people": [{"name": "Claude", "about": "Matt's colleague, an AI"}]
 
 _HANDLE = re.compile(r"^[A-Za-z0-9][\w.-]{0,39}$")
 
@@ -215,6 +221,9 @@ def _check_handles(doc: dict, source: str) -> None:
             claim(a["alias"], a["name"])
     for h in (doc.get("operator") or {}).get("handles", []):
         claim(h, "user")
+    for p in doc.get("people") or []:
+        for h in [p["id"], *p.get("handles", [])]:
+            claim(h, f"person {p['name']}")
 
 
 def aliases(doc: dict) -> dict[str, str]:
@@ -225,6 +234,9 @@ def aliases(doc: dict) -> dict[str, str]:
             out[a["alias"].lower()] = a["name"]
     for h in operator(doc).get("handles", []):
         out[h.lower()] = "user"
+    for p in people(doc):
+        for h in p["handles"]:
+            out[h.lower()] = p["id"]
     return out
 
 
@@ -235,6 +247,57 @@ def operator(doc: dict) -> dict:
         return _normalize_operator(op, "roster") if op else {"name": "", "handles": []}
     except RosterError:
         return {"name": "", "handles": []}
+
+
+def _normalize_people(raw, source: str) -> list[dict]:
+    if not isinstance(raw, list):
+        raise RosterError(f"{source}: \"people\" must be a list like "
+                          f"[{{\"name\": \"Claude\", \"about\": \"...\"}}]")
+    out = []
+    for i, p in enumerate(raw):
+        if isinstance(p, str):
+            p = {"name": p}
+        if not isinstance(p, dict) or not str(p.get("name") or "").strip():
+            raise RosterError(f"{source}: people[{i}] needs a name")
+        name = str(p["name"]).strip()
+        pid = name.lower()
+        if not _HANDLE.match(pid) or pid in _WORDS:
+            raise RosterError(f"{source}: person {name!r} needs a name that is a handle "
+                              f"(letters, digits, - _ .) and not a reserved word")
+        handles = p.get("handles") or []
+        handles = [handles] if isinstance(handles, str) else list(handles)
+        clean = []
+        for h in handles + [name]:
+            h = str(h).strip().lstrip("@")
+            if not _HANDLE.match(h):
+                raise RosterError(f"{source}: {name}'s handle {h!r} is not a handle")
+            if h.lower() not in (x.lower() for x in clean):
+                clean.append(h)
+        out.append({**p, "name": name, "id": pid, "handles": clean,
+                    "about": str(p.get("about") or "").strip()})
+    return out
+
+
+def people(doc: dict) -> list[dict]:
+    """[{"id", "name", "handles", "about"}]: the others an agent may write to
+    who are neither agents nor the operator -- a colleague of the operator's,
+    another person's assistant. Each has a mailbox under its id ("Claude" is
+    "claude"), and @ any of its handles in a channel is recorded as a mention
+    of it. Nothing wakes a person: they read their mail when they look. What
+    they write is from their id, never from "user", so it is not taken for
+    the operator's word -- in the review gate, predictions, or "Waiting on
+    you"."""
+    raw = doc.get("people") if isinstance(doc, dict) else None
+    if not raw:
+        return []
+    try:
+        return _normalize_people(raw, "roster")
+    except RosterError:
+        return []
+
+
+def person_ids(doc: dict) -> set[str]:
+    return {p["id"] for p in people(doc)}
 
 
 _SEPARATORS = "-_."

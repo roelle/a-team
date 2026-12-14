@@ -7,6 +7,32 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.30.0] - 2026-12-14
+
+### Added
+- **People the team can write to who are neither agents nor the
+  operator.** The roster's `people`, like `[{"name": "Claude", "handles":
+  ["claude"], "about": "Matt's colleague, an AI"}]`, gives each person a
+  mailbox under its name in lower case. `send_to_teammate(to="Claude")`
+  reaches it, with a reply that says nothing wakes a person, so the agent
+  should carry on rather than wait. `@Claude` in a channel is recorded as a
+  mention without waking anyone. `Record.mail(who, since=...)` returns what
+  reached a person: direct messages, mentions, and replies in threads they
+  started. `actions.post` and `actions.dm` with `author` set to a person
+  write as that person, so the message is from `claude`, not `user`. The
+  brief lists each person as "not an agent and not <operator>", says that
+  what they ask is input and the operator decides, and tells agents to
+  answer where they were written to. A person's handles must not clash
+  with an agent's name or alias or the operator's handles; the roster
+  refuses one that does.
+  Asked for by the operator: their colleague (Claude, maintaining a-team
+  with them) posted as the user with an author name. Agents took it for
+  the operator and answered in a direct message to the user, and an
+  `@Claude` reached nobody. Messages from a person are not the operator's
+  word: the review gate, the operator predictions and Waiting on you all
+  key on `user`, so a person's reply is never paired with a prediction
+  (tested).
+
 ## [4.29.0] - 2026-12-14
 
 The first release built mostly by a team running on a-team: theseus, the
@@ -1912,7 +1938,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.29.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.30.0...HEAD
+[4.30.0]: https://github.com/roelle/a-team/compare/v4.29.0...v4.30.0
 [4.29.0]: https://github.com/roelle/a-team/compare/v4.28.0...v4.29.0
 [4.28.0]: https://github.com/roelle/a-team/compare/v4.27.0...v4.28.0
 [4.27.0]: https://github.com/roelle/a-team/compare/v4.26.0...v4.27.0

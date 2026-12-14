@@ -805,11 +805,19 @@ def _send(t: Transport, a: dict) -> str:
         who = heartbeat.describe(_team_dir(t))
         if to == "user":
             out = "[queued for the user; they read it when they next look]"
+        elif to in roster_lib.person_ids(channels_doc(_team_dir(t))):
+            out = (f"[queued for {to}, a person, not an agent: nothing wakes them, so they "
+                   f"read it when they next look. Carry on rather than wait for it]")
         elif kind in ("ack", "fyi", "status"):
             out = f"[queued for {to} as {kind}; they will read it on their next wake, which this does not cause]"
         else:
             out = f"[queued for {to}; {who}]"
     return out
+
+
+def channels_doc(team_dir) -> dict:
+    from . import channels
+    return channels._roster_doc(team_dir)
 
 
 def _prediction(t: Transport, a: dict, required: bool = True) -> tuple[str | None, str | None]:

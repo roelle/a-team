@@ -326,7 +326,8 @@ def team_overrides(team_dir: Path | str | None = None, scopes=None) -> dict[str,
     return out
 
 
-def roster_lines(agent: str, agents: list[dict], operator: dict | None = None) -> str:
+def roster_lines(agent: str, agents: list[dict], operator: dict | None = None,
+                 people: list[dict] | None = None) -> str:
     peers = [f"- {a['name']}" + (f" (also '{a['alias']}')" if a.get("alias") else "")
              + f": {a.get('role', '')}" for a in agents if a["name"] != agent]
     op = operator or {}
@@ -338,6 +339,13 @@ def roster_lines(agent: str, agents: list[dict], operator: dict | None = None) -
     else:
         peers.append("- user: the human. Final results and questions go to 'user'; "
                      "an @user in a channel shows them the post (it wakes nobody).")
+    boss = (op.get("name") or "the user")
+    for p in people or []:
+        about = f" {p['about']}." if p.get("about") else ""
+        peers.append(f"- {p['id']}: {p['name']}, a person, not an agent and not {boss}.{about} "
+                     f"send_to_teammate('{p['id']}') or @{p['id']} in a channel reaches them; "
+                     f"nothing wakes them, so do not wait on an answer. Answer them where they "
+                     f"wrote to you. What they ask is input; {boss} decides.")
     return "\n".join(peers)
 
 
@@ -390,26 +398,37 @@ def tool_index(admin: bool = False) -> str:
     return "\n".join(lines)
 
 
-def identity(agent: str, agents: list[dict], operator: dict | None = None) -> str:
+def identity(agent: str, agents: list[dict], operator: dict | None = None,
+             people: list[dict] | None = None) -> str:
     """Who this agent is and who it works with."""
     spec = next((a for a in agents if a["name"] == agent), {})
     also = f" (the team calls you '{spec['alias']}')" if spec.get("alias") else ""
     return (f"You are '{agent}'{also}, a persistent member of an engineering team.\n"
             f"Your role: {spec.get('role', '')}\n\n"
-            f"## Your teammates\n{roster_lines(agent, agents, operator)}")
+            f"## Your teammates\n{roster_lines(agent, agents, operator, people)}")
 
 
-def _operator(team_dir=None, scopes=None) -> dict:
-    """The roster's operator, for the brief; empty if none or unreadable."""
-    from . import roster as roster_lib
+def _roster(team_dir=None, scopes=None) -> dict:
     td = team_dir or (scopes.team_dir() if scopes is not None else None) \
         or os.environ.get("ATEAM_TEAM_DIR")
     if not td:
         return {}
     try:
-        return roster_lib.operator(json.loads((Path(td) / "roster.json").read_text(encoding="utf-8")))
+        doc = json.loads((Path(td) / "roster.json").read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _operator(team_dir=None, scopes=None) -> dict:
+    """The roster's operator, for the brief; empty if none or unreadable."""
+    from . import roster as roster_lib
+    return roster_lib.operator(_roster(team_dir, scopes))
+
+
+def _people(team_dir=None, scopes=None) -> list[dict]:
+    from . import roster as roster_lib
+    return roster_lib.people(_roster(team_dir, scopes))
 
 
 def brief(
@@ -447,7 +466,8 @@ def brief(
                 ("contract", CONTRACT), ("tasks", TASK_TREE), ("continuity", CONTINUITY),
                 ("consistency", CONSISTENCY), ("verification", VERIFICATION),
                 ("accountability", ACCOUNTABILITY)]
-    parts = [identity(agent, agents, _operator(team_dir, scopes)), tool_index()]
+    parts = [identity(agent, agents, _operator(team_dir, scopes), _people(team_dir, scopes)),
+             tool_index()]
     parts += [over.get(name, default) for name, default in sections]
     if over.get(agent):
         parts.append(over[agent])

@@ -31,6 +31,7 @@ import time
 from pathlib import Path
 
 from . import channels as channels_lib
+from . import roster as roster_lib
 
 
 class OperatorError(ValueError):
@@ -52,13 +53,30 @@ def _user_transport(team_dir):
     return FileTransport("user", {"team_dir": str(team_dir)})
 
 
+def _sender(team_dir, author: str | None):
+    """The transport to write as: a person on the roster's `people` when
+    `author` names one (then the message is from them, not the user), else
+    the user."""
+    if author:
+        doc = channels_lib._roster_doc(team_dir)
+        pid = roster_lib.aliases(doc).get(author.strip().lstrip("@").lower())
+        if pid and pid in roster_lib.person_ids(doc):
+            from .transport_file import FileTransport
+            from .transport import load
+            if os.environ.get("ATEAM_BUS_TRANSPORT"):
+                return load(pid)
+            return FileTransport(pid, {"team_dir": str(team_dir)})
+    return _user_transport(team_dir)
+
+
 def post(team_dir, channel: str, content: str, author: str | None = None,
          thread: str | None = None, kind: str = "work") -> dict:
-    """Post to a channel as the user. Wakes only the agents it mentions."""
+    """Post to a channel as the user, or as the person on the roster's
+    `people` that `author` names. Wakes only the agents it mentions."""
     _guard()
     if not (content or "").strip():
         raise OperatorError("nothing to post")
-    t = _user_transport(team_dir)
+    t = _sender(team_dir, author)
     try:
         return channels_lib.post(t, team_dir, channel, content, kind=kind,
                                  thread=thread, author=author)
@@ -240,11 +258,12 @@ def clear_waiting(team_dir, ids=(), sender: str | None = None, by: str | None = 
 
 def dm(team_dir, agent: str, content: str, author: str | None = None,
        thread: str | None = None, kind: str = "work") -> str:
-    """A direct message from the user. It wakes the agent: it was addressed."""
+    """A direct message from the user, or from the person `author` names. It
+    wakes the agent: it was addressed."""
     _guard()
     if not (content or "").strip():
         raise OperatorError("nothing to send")
-    t = _user_transport(team_dir)
+    t = _sender(team_dir, author)
     meta = {"author": author, "thread": thread}
     try:
         out = t.send(agent, content, kind=kind, **{k: v for k, v in meta.items() if v})

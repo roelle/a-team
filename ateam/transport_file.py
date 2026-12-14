@@ -128,9 +128,10 @@ class FileTransport(Transport):
         if meta.get("thread"):
             meta["thread"] = self._thread_root(meta["thread"])
         known = [a["name"] for a in self._agents()]
-        if to != "user" and known and to not in known:
+        persons = sorted(roster.person_ids(self._roster_doc()))
+        if to != "user" and known and to not in known and to not in persons:
             return (f"[error: no teammate named '{to}'. Teammates: "
-                    f"{', '.join(known)}, user]")
+                    f"{', '.join(known + persons)}, user]")
         entry = self._entry(self.me, to, content, kind, task_id, **meta)
         line = json.dumps(entry) + "\n"
         with self.log.open("a") as f:
