@@ -8,6 +8,7 @@ A prompt is acted on by words in it:
 
     "run: <command>"   asks permission to run <command>, then reports the answer
     "team-tool"        reports a call to ateam_bus_send_to_teammate
+    "unavailable"      reports a failed team-tool call (tool unavailable)
     "fail429"          answers the prompt with a 429 error (on model FAKE_ACP_FULL)
 Anything else is echoed back. Every turn reports usage and a running cost.
 """
@@ -114,7 +115,15 @@ def main():
                                  "status": "failed",
                                  "content": [{"type": "content", "content": {"type": "text", "text": "rejected"}}]})
                 reply = f"permission: {answer}"
-            if "team-tool" in text:
+            if "unavailable" in text:
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t2",
+                             "title": "ateam_bus_send_to_teammate", "kind": "other", "status": "pending",
+                             "rawInput": {"to": "qa", "content": "hi"}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t2",
+                             "status": "failed",
+                             "content": [{"type": "content", "content": {"type": "text",
+                                "text": "Model tried to call unavailable tool ateam_bus_send_to_teammate"}}]})
+            if "team-tool" in text and "unavailable" not in text:
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t2",
                              "title": "ateam_bus_send_to_teammate", "kind": "other", "status": "pending",
                              "rawInput": {"to": "qa", "content": "hi"}})

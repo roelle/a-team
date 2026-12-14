@@ -150,5 +150,63 @@ def test_a_harness_that_is_not_installed_says_so(team):
     assert out.startswith("[error:") and "not installed" in out
 
 
+def test_a_legacy_session_without_mount_signature_is_retired(team, capsys):
+    r = runner()
+    assert r.wake("coder", "first").endswith("first")
+    assert r.conversation_id("coder") == "ses_1"
+    assert r.mount_signature("coder") is not None
+    convs = json.loads((team / "conversations.json").read_text())
+    convs["coder"] = "ses_1"
+    (team / "conversations.json").write_text(json.dumps(convs))
+    out = r.wake("coder", "again")
+    captured = capsys.readouterr().out
+    assert "was created before mount signatures" in captured, (
+        f"did not detect legacy session:\n{captured}")
+    assert "heard" in out, f"turn failed after restart: {out}"
+    methods = [e["method"] for e in fake(team)["log"]]
+    assert methods.count("session/new") == 2
+    assert r.mount_signature("coder") is not None
+
+
+def test_a_session_with_matching_mount_resumes(team):
+    r = runner()
+    r.wake("coder", "first")
+    assert "heard" in r.wake("coder", "second")
+    methods = [e["method"] for e in fake(team)["log"]]
+    assert methods.count("session/new") == 1 and methods.count("session/resume") == 1
+
+
+def test_a_session_with_changed_workspace_is_retired(team, capsys):
+    r = runner()
+    assert r.wake("coder", "first").endswith("first")
+    new_workspace = str(team.parent / "workspace2")
+    Path(new_workspace).mkdir()
+    doc = json.loads((team / "roster.json").read_text())
+    doc["workspaces"] = doc.get("workspaces", [])
+    doc["workspaces"].insert(0, new_workspace)
+    (team / "roster.json").write_text(json.dumps(doc))
+    out = r.wake("coder", "again")
+    captured = capsys.readouterr().out
+    assert "workspace or server config changed" in captured, (
+        f"did not detect workspace change:\n{captured}")
+    assert "heard" in out, f"turn failed after restart: {out}"
+    methods = [e["method"] for e in fake(team)["log"]]
+    assert methods.count("session/new") == 2
+
+
+def test_an_unavailable_tool_call_returns_an_error(team):
+    r = runner()
+    out = r.wake("coder", "unavailable")
+    assert out.startswith("[error:"), f"did not return error: {out}"
+    assert "no team tools" in out
+    assert "unavailable" in out
+
+
+def test_an_unavailable_tool_then_normal_text_still_errors(team):
+    r = runner()
+    out = r.wake("coder", "unavailable and more text")
+    assert out.startswith("[error:"), f"did not return error: {out}"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, *sys.argv[1:]]))

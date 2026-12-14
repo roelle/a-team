@@ -140,7 +140,9 @@ def test_a_conversation_that_fails_the_same_way_twice_is_retired(team):
     finally:
         sup.close()
     assert runner.conversation_id("coder") is None
-    assert [r["conversation"] for r in runner.retired_conversations()] == ["conv-dead"]
+    retired = [r["conversation"] for r in runner.retired_conversations()]
+    assert any((isinstance(c, dict) and c.get("session") == "conv-dead")
+               or c == "conv-dead" for c in retired), f"conv-dead not in {retired}"
     assert len(events(team, "reset")) == 1
 
 

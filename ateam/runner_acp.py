@@ -48,6 +48,7 @@ The harness's own configuration -- providers, sign-ins, AGENTS.md -- is
 used as it is. Keys come from the supervisor's environment, never the
 roster.
 """
+import hashlib
 import json
 import os
 import queue
@@ -276,6 +277,22 @@ class AcpRunner(Runner):
                  "env": [{"name": k, "value": v} for k, v in env.items()]}
                 for s in SERVERS]
 
+    def _mount_signature(self, agent: str, cwd: str, servers: list[dict]) -> str:
+        slim = [{"name": s.get("name"), "command": s.get("command"),
+                 "args": s.get("args"),
+                 "env_keys": sorted([e["name"] for e in (s.get("env") or [])])}
+                for s in servers]
+        payload = json.dumps({"cwd": cwd, "plugin_dir": self.plugin_dir,
+                              "servers": slim},
+                             sort_keys=True)
+        return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+    def _check_mount(self, agent: str, cwd: str, servers: list[dict]) -> bool:
+        stored = self.mount_signature(agent)
+        if stored is None:
+            return False
+        return stored == self._mount_signature(agent, cwd, servers)
+
     def _call(self, conn: _Conn, method: str, params: dict, deadline: float, on_message=None):
         """Send a request and wait for its answer, handling what comes first."""
         rid = conn.send(method, params)
@@ -306,7 +323,7 @@ class AcpRunner(Runner):
         model, _ = self.resolved_model(agent, spec.get("model") or self.model, None)
         cwd = spaces[0] if spaces else str(Path.cwd())
         texts, calls, usage = [], {}, {"turn": None, "used": None, "cost": None}
-        state = {"session": None, "replaying": False}
+        state = {"session": None, "replaying": False, "unavailable_team_tools": []}
         conn = _Conn(self._argv(), self._env(agent, cwd), cwd)
 
         def on_message(m: dict) -> None:
@@ -322,7 +339,18 @@ class AcpRunner(Runner):
             session_caps = caps.get("sessionCapabilities") or {}
             servers = self._mcp_servers(agent)
             conv, fresh, res = self.conversation_id(agent), False, {}
-            if conv:
+            mount_ok = self._check_mount(agent, cwd, servers) if conv else False
+            if conv and not mount_ok:
+                if self.mount_signature(agent) is None:
+                    msg = (f"    {agent}: session {conv} was created before mount"
+                           f" signatures, retiring it and starting a new one")
+                else:
+                    msg = (f"    {agent}: workspace or server config changed since"
+                           f" session {conv} was created, retiring it and starting a new one")
+                print(msg, flush=True)
+                self.reset(agent)
+                conv = None
+            elif conv:
                 try:
                     if "resume" in session_caps:
                         res = self._call(conn, "session/resume", {"sessionId": conv, "cwd": cwd,
@@ -346,8 +374,9 @@ class AcpRunner(Runner):
                 res = self._call(conn, "session/new", {"cwd": cwd, "mcpServers": servers},
                                  deadline, on_message)
                 conv, fresh = res["sessionId"], True
+                sig = self._mount_signature(agent, cwd, servers)
                 # Bound before the work is delivered (Runner.wake).
-                self.remember_conversation(agent, conv)
+                self.remember_conversation(agent, conv, mount_signature=sig)
             state["session"] = conv
             err = self._set_model(conn, conv, res, model, deadline, on_message)
             if err:
@@ -400,6 +429,11 @@ class AcpRunner(Runner):
             return f"[error: the turn ran past {self.timeout:.0f}s{capacity_note(conn.stderr)}]"
         if stop == "refusal":
             return f"[error: {self.label}: the model refused to continue]"
+        unavailable = state.get("unavailable_team_tools", [])
+        if unavailable:
+            tools = ", ".join(sorted(set(unavailable)))
+            return (f"[error: {self.label} session {conv} has no team tools;"
+                    f" {agent} tried to call {tools} but they are unavailable]")
         return "".join(texts).strip()
 
     def _set_model(self, conn, conv, res, model, deadline, on_message) -> str | None:
@@ -457,8 +491,10 @@ class AcpRunner(Runner):
         elif kind == "tool_call":
             tid = u.get("toolCallId")
             raw = u.get("rawInput") if isinstance(u.get("rawInput"), dict) else {}
-            name = team_tool(str(u.get("name") or u.get("title") or "tool"))
-            calls[tid] = {"tool": name, "args": raw, "t0": time.monotonic(), "audited": False}
+            original = str(u.get("name") or u.get("title") or "tool")
+            name = team_tool(original)
+            calls[tid] = {"tool": name, "original": original,
+                          "args": raw, "t0": time.monotonic(), "audited": False}
             state.setdefault("calls", {})[tid] = calls[tid]
         elif kind == "tool_call_update":
             c = calls.get(u.get("toolCallId"))
@@ -490,6 +526,13 @@ class AcpRunner(Runner):
         if not out and u.get("rawOutput") is not None:
             out = json.dumps(u["rawOutput"], default=str)
         failed = u.get("status") == "failed"
+        is_team = c.get("original", c["tool"]).startswith("ateam_")
+        if failed and "unavailable" in out.lower() and is_team:
+            state.setdefault("unavailable_team_tools", []).append(c["tool"])
+            print(f"    {agent}: team tool {c['tool']} is unavailable"
+                  f" — the session lacks team MCP servers", flush=True)
+            print(f"    {agent}: team tool {c['tool']} is unavailable"
+                  f" — the session lacks team MCP servers", flush=True)
         try:
             self.observer.record_tool_call(
                 agent=agent, conversation=state["session"] or "", tool=c["tool"], args=c["args"],

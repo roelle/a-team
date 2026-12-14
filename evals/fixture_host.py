@@ -36,7 +36,12 @@ def argval(args, flag, default=""):
 def registered(conversation):
     td = os.environ.get("ATEAM_TEAM_DIR", "")
     try:
-        return conversation in json.loads(Path(td, "conversations.json").read_text()).values()
+        for v in json.loads(Path(td, "conversations.json").read_text()).values():
+            if isinstance(v, dict) and v.get("session") == conversation:
+                return True
+            if v == conversation:
+                return True
+        return False
     except (OSError, ValueError):
         return False
 

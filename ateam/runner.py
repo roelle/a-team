@@ -385,18 +385,34 @@ class Runner(ABC):
             return {}
 
     def conversation_id(self, agent: str) -> str | None:
-        return self.conversations().get(agent)
+        entry = self.conversations().get(agent)
+        if isinstance(entry, dict):
+            return entry.get("session")
+        return entry
 
-    def remember_conversation(self, agent: str, conv_id: str) -> None:
+    def remember_conversation(self, agent: str, conv_id: str,
+                              mount_signature: str | None = None) -> None:
         if not conv_id:
             return
         convs = self.conversations()
-        if convs.get(agent) == conv_id:
-            return
-        convs[agent] = conv_id
+        entry = convs.get(agent)
+        if isinstance(entry, dict):
+            if entry.get("session") == conv_id:
+                if mount_signature is None or entry.get("mount") == mount_signature:
+                    return
+        elif entry == conv_id:
+            if mount_signature is None:
+                return
+        convs[agent] = {"session": conv_id, "mount": mount_signature}
         self.conversations_path.parent.mkdir(parents=True, exist_ok=True)
         self.conversations_path.write_text(
             json.dumps(convs, indent=2, sort_keys=True))
+
+    def mount_signature(self, agent: str) -> str | None:
+        entry = self.conversations().get(agent)
+        if isinstance(entry, dict):
+            return entry.get("mount")
+        return None
 
     @property
     def retired_path(self):
@@ -582,10 +598,14 @@ class Runner(ABC):
         if not conv_id:
             return None
         for agent, cid in self.conversations().items():
-            if cid == conv_id:
+            sid = cid.get("session") if isinstance(cid, dict) else cid
+            if sid == conv_id:
                 return agent
         for rec in reversed(self.retired_conversations()):
-            if rec.get("conversation") == conv_id:
+            c = rec.get("conversation")
+            if isinstance(c, dict):
+                c = c.get("session")
+            if c == conv_id:
                 return rec.get("agent")
         return None
 
