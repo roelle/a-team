@@ -7,6 +7,19 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+### Added
+- **An OpenAI-compatible recall judge.** `"judge_via": "openai"` under
+  `memory_recall` judges through any endpoint that speaks OpenAI's
+  `/chat/completions` -- OpenRouter, vLLM, llama.cpp, LM Studio, a proxy --
+  configured by `"base_url"` (the endpoint root), `"judge"` (the model) and
+  `"key_env"` (the variable holding the key). A team needs neither a Gemini
+  key nor the agy CLI nor a bespoke script (the OpenRouter `CommandJudge`).
+  It does not embed, so candidates come from words; it also serves
+  `memory_triggers.judge` and `principle_judge`, which route through
+  `recall.backend_for`. It never inherits the Gemini key variable: a roster
+  that does not name its own `key_env` is off, rather than answering against
+  the wrong provider's secret.
+
 ### Fixed
 - **An escalation the manager never answered now reaches the operator.**
   After a run of failed wakes the supervisor sends one `blocker` naming the

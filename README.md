@@ -1574,6 +1574,16 @@ Check sample size and variance before calling a winner. ...
   With no judge at all, the agent is only given the names of the
   closest matches, never text it did not ask for. A judge that fails (a
   quota, a timeout) also falls back to names.
+- **An OpenAI-compatible endpoint.** For any provider that speaks OpenAI's
+  `/chat/completions` -- OpenRouter, vLLM, llama.cpp, LM Studio, a proxy --
+  set `"judge_via": "openai"` with `"base_url"` (the endpoint root, e.g.
+  `https://openrouter.ai/api/v1`; `/chat/completions` is appended), `"judge"`
+  to the model id, and `"key_env"` to the variable holding the key (there is
+  no default: the Gemini key variable is not inherited, so a roster that
+  forgets to name one is simply off, rather than reaching for the wrong
+  secret). The key travels in an `Authorization: Bearer` header. It does not
+  embed, so candidates come from words. Set under `memory_recall`, and it
+  also serves `memory_triggers.judge` and `principle_judge`.
 - **It does not hold up the team.** Only the judge is on a turn's path.
   Cues, vectors and the miss check run in the background, so a turn no
   longer waits 15-50 seconds for three model calls in a row. A turn

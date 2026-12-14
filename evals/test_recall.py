@@ -405,6 +405,142 @@ def test_with_a_key_the_api_embeds_and_judges_unless_told_to_judge_with_agy(monk
     assert isinstance(b.judge, recall.CommandJudge) and b.can_embed, "a key still embeds"
 
 
+# --- an OpenAI-compatible judge ---------------------------------------------
+#
+# A team with an OpenAI-compatible endpoint (OpenRouter, vLLM, llama.cpp, a
+# proxy) and neither a Gemini key nor the agy CLI used to need a bespoke
+# script (CommandJudge). This is that script's job, built in.
+
+import http.server  # noqa: E402
+import threading  # noqa: E402
+
+
+class FakeOpenAI:
+    """An OpenAI-compatible endpoint: POST /chat/completions with a bearer
+    key returns {"choices": [{"message": {"content": <json string>}}]}. Built
+    through a real socket so the backend is exercised as it is at runtime."""
+
+    def __init__(self, reply='{"apply": []}', status=200, require_key=None):
+        self.reply, self.status, self.require_key = reply, status, require_key
+        self.seen, self.auth = [], None
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                request = json.loads(self.rfile.read(n) or b"{}")
+                outer.seen.append((self.path, request, self.headers.get("Authorization")))
+                outer.auth = self.headers.get("Authorization")
+                if not self.path.endswith("/chat/completions"):
+                    outer.status = 404
+                body = json.dumps({"choices": [{"message": {"content": outer.reply}}]}).encode()
+                self.send_response(outer.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def openai_cfg(server, **kw):
+    return {**recall.DEFAULTS, "judge_via": "openai", "base_url": f"{server.url}/v1",
+            "judge": "some/model", "key_env": "TEAM_JUDGE_KEY", **kw}
+
+
+def test_the_openai_judge_answers_over_an_openai_compatible_endpoint(team, monkeypatch):
+    srv = FakeOpenAI(reply='{"apply": ["stats-ab"]}')
+    try:
+        monkeypatch.setenv("TEAM_JUDGE_KEY", "secret-token")
+        cfg = openai_cfg(srv)
+        b = recall.backend_for(cfg)
+        assert isinstance(b.judge, recall.OpenAICompatible) and b.available
+        assert not b.can_embed, "an OpenAI-compatible judge does not embed"
+        with pytest.raises(RuntimeError, match="does not embed"):
+            b.judge.embed(["x"], "RETRIEVAL_DOCUMENT")
+        save(team, "coder", "stats-ab", "A/B results need a power check", "Check sample size and variance.")
+        res = recall.AgentRecall(team, "coder", cfg).recall("is the variance too high for this sample?")
+        assert [m["id"] for m in res["picked"]] == ["stats-ab"] and res["how"] == "words+judge"
+    finally:
+        srv.close()
+    (path, body, auth), = srv.seen
+    assert path == "/v1/chat/completions"
+    assert body["model"] == "some/model" and body["temperature"] == 0
+    assert body["response_format"] == {"type": "json_object"}
+    assert auth == "Bearer secret-token", "the key must travel in the header"
+
+
+def test_the_openai_judge_wont_reach_for_the_gemini_key(monkeypatch):
+    """A roster with judge_via "openai" and no key_env of its own must not
+    silently read GEMINI_API_KEY: that is another provider's secret, and it
+    could answer against the wrong place."""
+    monkeypatch.setenv("GEMINI_API_KEY", "a-gemini-key")
+    cfg = {**recall.DEFAULTS, "judge_via": "openai", "base_url": "http://x/v1"}
+    b = recall.backend_for(cfg).judge
+    assert isinstance(b, recall.OpenAICompatible) and not b.available, "the default key_env must not be inherited"
+    with pytest.raises(RuntimeError, match="key_env"):
+        b.ask("anything")
+
+
+def test_the_openai_judge_is_no_embedder_even_with_a_gemini_key(monkeypatch):
+    """qa: with the judge's own key_env set, a Gemini built from the same cfg
+    read that key as its own and the pair claimed to embed. It must not: the
+    OpenAI judge has no embedder, whatever else is in the environment."""
+    monkeypatch.setenv("TEAM_JUDGE_KEY", "not-a-gemini-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "a-real-gemini-key")
+    cfg = {**recall.DEFAULTS, "judge_via": "openai", "base_url": "http://x/v1",
+           "key_env": "TEAM_JUDGE_KEY"}
+    b = recall.backend_for(cfg)
+    assert b.available and not b.can_embed, "the pair must not embed through the OpenAI key"
+    with pytest.raises(RuntimeError, match="no embedder"):
+        b.embed(["x"], "RETRIEVAL_DOCUMENT")
+
+
+def test_the_openai_judge_names_a_missing_key_and_falls_back_to_names(team, monkeypatch):
+    monkeypatch.delenv("TEAM_JUDGE_KEY", raising=False)
+    cfg = openai_cfg(type("S", (), {"url": "http://127.0.0.1:1"})())
+    b = recall.backend_for(cfg)
+    assert isinstance(b.judge, recall.OpenAICompatible) and not b.available, "no key in the named variable"
+    save(team, "coder", "stats-ab", "A/B results need a power check", "Check sample size and variance.")
+    res = recall.AgentRecall(team, "coder", cfg).recall("is the variance too high for this sample?")
+    assert not res["picked"] and [m["id"] for m in res["hints"]] == ["stats-ab"]
+
+
+def test_an_openai_error_falls_back_to_names_not_silence(team, monkeypatch):
+    srv = FakeOpenAI(status=500)
+    try:
+        monkeypatch.setenv("TEAM_JUDGE_KEY", "secret-token")
+        cfg = openai_cfg(srv)
+        assert isinstance(recall.backend_for(cfg).judge, recall.OpenAICompatible)
+        with pytest.raises(Exception):
+            recall.backend_for(cfg).ask("anything")
+        save(team, "coder", "stats-ab", "A/B results need a power check", "Check sample size and variance.")
+        res = recall.AgentRecall(team, "coder", cfg).recall("is the variance too high for this sample?")
+        assert not res["picked"] and [m["id"] for m in res["hints"]] == ["stats-ab"]
+    finally:
+        srv.close()
+
+
+def test_the_openai_judge_is_selected_for_triggers_and_principles(monkeypatch):
+    """backend_for serves memory_triggers.judge and principle_judge too, so
+    the roster turning recall's judge to openai reaches them."""
+    monkeypatch.setenv("TEAM_JUDGE_KEY", "secret-token")
+    cfg = {**recall.DEFAULTS, "judge_via": "openai", "base_url": "http://x/v1",
+           "key_env": "TEAM_JUDGE_KEY"}
+    assert isinstance(recall.backend_for(cfg).judge, recall.OpenAICompatible)
+    assert isinstance(recall.backend_for({**cfg, "judge": "strong/model"}).judge,
+                      recall.OpenAICompatible), "principle_judge routes through backend_for"
+
+
 def test_more_memories_get_more_candidates_unless_the_roster_says_how_many(team):
     assert recall.candidates_for(40) == 10 and recall.candidates_for(1000) == 30
     assert recall.candidates_for(10_000) == 50

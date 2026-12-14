@@ -168,6 +168,10 @@ DEFAULTS = {"embed": "gemini-embedding-2", "judge": "gemini-3.8-flash", "dims": 
             "timeout": 20, "judge_via": "auto", "agy_model": "gemini-3.8-flash-low",
             "agy_binary": "agy", "used_sample": 0.25, "wait": 5,
             "fast": "shadow", "fast_explore": 2,
+            # An OpenAI-compatible judge (judge_via "openai"): the endpoint
+            # root, e.g. "https://openrouter.ai/api/v1". The model is "judge"
+            # and the key's variable is "key_env" (below).
+            "base_url": None,
             # principles (ateam.memory_meta): their own bar and count, every
             # one of them a candidate up to this many, and optionally their
             # own, stronger, judge model
@@ -385,6 +389,60 @@ class CommandJudge:
         raise RuntimeError(f"judge command printed no JSON: {out[-200:]!r}")
 
 
+#: The key variable the Gemini backend falls back to. An OpenAI-compatible
+#: judge must name its own: inheriting this would hand a key meant for one
+#: provider to another, which may fail, or worse, quietly answer.
+GEMINI_KEY_ENV = DEFAULTS["key_env"]
+
+
+class OpenAICompatible:
+    """Short JSON answers from any OpenAI-compatible endpoint -- OpenRouter,
+    vLLM, llama.cpp, LM Studio, a proxy -- over HTTP, standard library only.
+    Configured by "base_url" (the endpoint root; "/chat/completions" is
+    appended) and "judge" (the model), with the key in the variable named by
+    "key_env". The key travels in a header, never in the URL.
+
+    It refuses to inherit the Gemini key variable: "key_env" must be named
+    for this backend, so a roster that turns this on without saying where its
+    key is does not reach for a Gemini secret. It cannot embed."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.base_url = (cfg.get("base_url") or "").rstrip("/")
+        key_env = cfg.get("key_env") or ""
+        # Not named for this backend if it is empty or still the Gemini
+        # default: a silent cross-wiring to another provider's secret.
+        self.named_key = bool(key_env) and key_env != GEMINI_KEY_ENV
+        self.key = os.environ.get(key_env, "") if self.named_key else ""
+        self.key_env = key_env
+
+    @property
+    def available(self) -> bool:
+        return bool(self.base_url and self.named_key and self.key)
+
+    def embed(self, texts, task):
+        raise RuntimeError("an OpenAI-compatible judge does not embed")
+
+    def ask(self, prompt: str) -> dict:
+        if not self.base_url:
+            raise RuntimeError("no base_url for the OpenAI-compatible judge")
+        if not self.named_key:
+            raise RuntimeError(
+                f'key_env is not set for the OpenAI-compatible judge: name the '
+                f'variable holding its key (it must not be "{GEMINI_KEY_ENV}")')
+        body = json.dumps({"model": self.cfg["judge"], "temperature": 0,
+                           "response_format": {"type": "json_object"},
+                           "messages": [{"role": "user", "content": prompt}]}).encode()
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions", data=body,
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {self.key}"})
+        with urllib.request.urlopen(req, timeout=self.cfg.get("timeout", 20)) as r:
+            doc = json.loads(r.read())
+        text = doc["choices"][0]["message"]["content"]
+        return _as_object(json.loads(text))
+
+
 class _Pair:
     """An embedder and a judge as one backend: embed() from the first,
     ask() from the second."""
@@ -411,10 +469,16 @@ class _Pair:
 
 def backend_for(cfg: dict):
     """Embeddings from the API when a key is set. The judge: "api" (needs the
-    key), "agy" (the agy CLI), a command's argv (CommandJudge), or "auto" --
-    the API with a key, else agy."""
-    api = Gemini(cfg)
+    key), "agy" (the agy CLI), "openai" (an OpenAI-compatible endpoint --
+    base_url + model + key_env in the roster), a command's argv
+    (CommandJudge), or "auto" -- the API with a key, else agy."""
     via = cfg.get("judge_via", "auto")
+    if via == "openai":
+        # No embedder, and no Gemini built at all: its key_env is this
+        # backend's, so a Gemini made from this cfg would read the OpenAI
+        # key as its own and claim to embed against the wrong provider.
+        return _Pair(None, OpenAICompatible(cfg))
+    api = Gemini(cfg)
     if isinstance(via, list):
         judge = CommandJudge(cfg)
     elif via == "api" or (via == "auto" and api.available):
