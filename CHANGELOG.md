@@ -7,6 +7,22 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.32.0] - 2026-12-14
+
+### Changed
+- **A post about a task goes in the task's thread, and an agent does not
+  post the same thing twice.** `post_to_channel` with a `task_id` and no
+  `thread` now posts in the task's thread when the task is linked to one
+  in that channel. The same post by the same agent to the same place
+  within 15 minutes is refused, naming the first one's id, and the agent
+  is told to put a one-line pointer in the thread rather than repeat the
+  message (whitespace is ignored; moving the post into a thread, or
+  another agent saying the same, is not a repeat). Seen on the
+  maintainers' own team: tpm posted a reply at the top of the channel
+  without its thread, took it for lost, and posted it four more times
+  there, each waking coder, before passing the thread. It looked like a
+  rendering bug in the app; it was not.
+
 ## [4.31.0] - 2026-12-14
 
 Both changes are theseus's: found, built, reviewed by its qa and run on the
@@ -1969,7 +1985,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.31.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.32.0...HEAD
+[4.32.0]: https://github.com/roelle/a-team/compare/v4.31.0...v4.32.0
 [4.31.0]: https://github.com/roelle/a-team/compare/v4.30.0...v4.31.0
 [4.30.0]: https://github.com/roelle/a-team/compare/v4.29.0...v4.30.0
 [4.29.0]: https://github.com/roelle/a-team/compare/v4.28.0...v4.29.0

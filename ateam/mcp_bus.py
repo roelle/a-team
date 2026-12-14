@@ -73,7 +73,8 @@ TOOLS = [
                    "description": "What this post is; same kinds as send_to_teammate"},
           "thread": string("Id of any message in the thread this replies in, if any; "
                            "the reply goes under the thread's first message"),
-          "task_id": string("The task this is about, if any"),
+          "task_id": string("The task this is about, if any. With no thread, the post "
+                            "goes in the task's thread"),
           "predicted": string("When this goes to the operator: one line on how you expect "
                               "them to react (\"approves, asks what it costs\"). It is kept "
                               "with the message, not shown to them, and compared with what "
@@ -858,6 +859,15 @@ def _post_to_channel(t: Transport, a: dict) -> str:
     predicted, refusal = _prediction(t, a, required=to_operator)
     if refusal:
         return refusal
+    if not thread and task_id:
+        thread = _task_thread(td, task_id, chan.lstrip("#"))
+    again = _posted_already(td, t.me, chan.lstrip("#"), content, thread)
+    if again:
+        where = "in that thread" if thread else "at the top of the channel"
+        return (f"[refused: you posted this to #{chan.lstrip('#')} {again['ago']} ago as id "
+                f"{again['id']}, {where}, and it is there. If it belongs in a thread, post one "
+                f"line there (thread=<id of the thread's first message>) saying so; do not "
+                f"post the whole message again]")
     try:
         out = channels.post(t, td, chan, content, kind=kind, thread=thread,
                             task_id=task_id or None, predicted=predicted)
@@ -866,6 +876,40 @@ def _post_to_channel(t: Transport, a: dict) -> str:
     woke = ", ".join(out["woke"]) or "nobody (no one was mentioned)"
     return (f"[posted to #{out['channel']} as id {out['id'] or '?'}; it wakes {woke}; "
             f"the other members read it on their next wake]")
+
+
+#: How far back an agent's own post counts as the one it is about to repeat.
+REPOST_WINDOW_S = 15 * 60
+
+
+def _task_thread(td, task_id: str, chan: str) -> str | None:
+    """The thread a task was linked to in this channel, so a post about the
+    task lands in it when the agent leaves thread out."""
+    try:
+        from . import tasks as tasks_lib
+        task = tasks_lib.get(td, task_id) or {}
+    except Exception:
+        return None
+    return task.get("thread") if task.get("thread") and task.get("channel") == chan else None
+
+
+def _posted_already(td, me: str, chan: str, content: str, thread: str | None) -> dict | None:
+    """The same post by the same agent to the same place within the last
+    REPOST_WINDOW_S: {"id", "ago"}, else None. Seen live: an agent that
+    believed its reply had missed the thread posted it four more times at
+    the top of the channel, waking the same teammate each time."""
+    from . import logtail
+    same = " ".join(content.split())
+    cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - REPOST_WINDOW_S))
+    for r in logtail.newest(Path(td) / "bus.jsonl", contains=f'"from": "{me}"'.encode()):
+        if str(r.get("ts") or "") < cutoff:
+            return None
+        if r.get("from") == me and r.get("channel") == chan and (r.get("thread") or None) == thread \
+                and " ".join(str(r.get("content") or "").split()) == same:
+            then = time.mktime(time.strptime(r["ts"], "%Y-%m-%d %H:%M:%S"))
+            mins = max(0, int((time.time() - then) // 60))
+            return {"id": r.get("id"), "ago": f"{mins} min" if mins else "under a minute"}
+    return None
 
 
 def _list_channels(t: Transport) -> str:
