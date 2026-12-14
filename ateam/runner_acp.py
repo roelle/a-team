@@ -534,8 +534,6 @@ class AcpRunner(Runner):
                 state["unavailable_team_tools"].append(c["tool"])
                 print(f"    {agent}: team tool {c['tool']} is unavailable"
                       f" — the session lacks team MCP servers", flush=True)
-            print(f"    {agent}: team tool {c['tool']} is unavailable"
-                  f" — the session lacks team MCP servers", flush=True)
         try:
             self.observer.record_tool_call(
                 agent=agent, conversation=state["session"] or "", tool=c["tool"], args=c["args"],
