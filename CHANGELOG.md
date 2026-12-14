@@ -7,6 +7,49 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.29.0] - 2026-12-14
+
+The first release built mostly by a team running on a-team: theseus, the
+maintainers' own team (OpenCode over OpenRouter), found and fixed the first
+two below and wrote the HANDOFF additions; Claude reviewed, reworked where
+noted, and released.
+
+### Fixed
+- **An OpenCode agent no longer goes deaf after its workspace changes.**
+  When the roster's first workspace changed, OpenCode resumed the agent's
+  session in the new directory without the team's MCP servers, although
+  the resume passed them. The agent's team tools were gone: everything it
+  wrote stayed in its own transcript and nobody heard it (seen live for
+  about an hour). The ACP runner now keeps what each session was opened
+  with, its directory and team servers, in `acp_mounts.json`; a session
+  whose signature no longer matches is retired and the agent starts a new
+  conversation, told why. A session from before this release is resumed
+  and given a signature. Separately, a turn in which a team tool call fails
+  as an unavailable tool retires the session and returns an error that is
+  neither retried nor read as capacity, so the mail is requeued and the
+  next turn starts fresh. A `session_retired` event records both.
+  `conversations.json` keeps its shape: theseus's first version stored the
+  signature there, which changed the file for every runner and broke the
+  test stand-in for a host's own adapter.
+- **The tool-size check measures a-team's tools, not the SDK's.**
+  `test_an_agent_is_offered_only_what_it_may_call` bounded every tool
+  definition at 45,000 characters, built-ins included, so it failed when
+  claude-agent-sdk 0.2.193 grew its own (45,535 to 46,635). It now bounds
+  the `mcp__ateam_*` definitions at 26,000 (25,500 measured).
+
+### Added
+- **The suite says when it is not run with the dev dependencies.** Tests
+  that need an optional package skip themselves when it is missing, and the
+  suite still exits 0: theseus found `test_runner_claude.py` skipped whole
+  in a checkout without claude-agent-sdk. `evals/test_version.py` now fails,
+  naming the missing packages, unless everything in the `dev` extra is
+  installed. (theseus proposed an exact collected-test count in
+  RELEASING.md; that would make every new test a RELEASING.md edit.)
+- **HANDOFF.md covers everything load-bearing since 4.0.0**: the
+  failing-test rule, findings as data, duties, harnesses not models, the
+  app's boundary, long-lived paths, reading the log's tail, triggers,
+  predictions, and where the cost and context numbers come from.
+
 ## [4.28.0] - 2026-12-13
 
 ### Added
@@ -1869,7 +1912,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.28.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.29.0...HEAD
+[4.29.0]: https://github.com/roelle/a-team/compare/v4.28.0...v4.29.0
 [4.28.0]: https://github.com/roelle/a-team/compare/v4.27.0...v4.28.0
 [4.27.0]: https://github.com/roelle/a-team/compare/v4.26.0...v4.27.0
 [4.26.0]: https://github.com/roelle/a-team/compare/v4.25.0...v4.26.0

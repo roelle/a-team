@@ -98,10 +98,6 @@ def is_retryable(text: str) -> bool:
     # four times just spends four times as long being wrong.
     if "not found" in low or "not supported" in low or "api key" in low:
         return False
-    # A toolless session is a configuration error, not an outage that might
-    # resolve. Retrying it just repeats the same unavailable-tool warnings.
-    if "no team tools" in low:
-        return False
     return any(k in low for k in RETRYABLE)
 
 
@@ -389,34 +385,18 @@ class Runner(ABC):
             return {}
 
     def conversation_id(self, agent: str) -> str | None:
-        entry = self.conversations().get(agent)
-        if isinstance(entry, dict):
-            return entry.get("session")
-        return entry
+        return self.conversations().get(agent)
 
-    def remember_conversation(self, agent: str, conv_id: str,
-                              mount_signature: str | None = None) -> None:
+    def remember_conversation(self, agent: str, conv_id: str) -> None:
         if not conv_id:
             return
         convs = self.conversations()
-        entry = convs.get(agent)
-        if isinstance(entry, dict):
-            if entry.get("session") == conv_id:
-                if mount_signature is None or entry.get("mount") == mount_signature:
-                    return
-        elif entry == conv_id:
-            if mount_signature is None:
-                return
-        convs[agent] = {"session": conv_id, "mount": mount_signature}
+        if convs.get(agent) == conv_id:
+            return
+        convs[agent] = conv_id
         self.conversations_path.parent.mkdir(parents=True, exist_ok=True)
         self.conversations_path.write_text(
             json.dumps(convs, indent=2, sort_keys=True))
-
-    def mount_signature(self, agent: str) -> str | None:
-        entry = self.conversations().get(agent)
-        if isinstance(entry, dict):
-            return entry.get("mount")
-        return None
 
     @property
     def retired_path(self):
@@ -602,14 +582,10 @@ class Runner(ABC):
         if not conv_id:
             return None
         for agent, cid in self.conversations().items():
-            sid = cid.get("session") if isinstance(cid, dict) else cid
-            if sid == conv_id:
+            if cid == conv_id:
                 return agent
         for rec in reversed(self.retired_conversations()):
-            c = rec.get("conversation")
-            if isinstance(c, dict):
-                c = c.get("session")
-            if c == conv_id:
+            if rec.get("conversation") == conv_id:
                 return rec.get("agent")
         return None
 

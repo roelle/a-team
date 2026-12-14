@@ -96,9 +96,8 @@ def main(argv=None) -> int:
     conv_id = None
     if not args.fresh:
         try:
-            entry = json.loads(
+            conv_id = json.loads(
                 (team_dir / "conversations.json").read_text()).get(args.agent)
-            conv_id = entry.get("session") if isinstance(entry, dict) else entry
         except (OSError, ValueError):
             conv_id = None
     if conv_id:

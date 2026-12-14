@@ -78,8 +78,7 @@ def test_a_final_reply_left_idle_ends_the_turn_and_cancels_what_was_left(host, m
     assert events(td, "turn")[-1].get("ended_by") == "idle_reply"
     assert not events(td, "failure") if (td / "events.jsonl").exists() else True
     # the hook's line for that turn arrives late: not a turn of the host's own
-    entry = json.loads((td / "conversations.json").read_text())["coder"]
-    conv = entry.get("session") if isinstance(entry, dict) else entry
+    conv = json.loads((td / "conversations.json").read_text())["coder"]
     with (signals / f"{conv}.jsonl").open("a") as f:
         f.write(json.dumps({"input_tokens": 5}) + "\n")
     monkeypatch.delenv("FAKE_HOST_HANG")
@@ -150,8 +149,7 @@ def test_a_turn_taken_in_the_host_ui_records_how_full_the_context_is(host):
     td, log, config, step, signals = host
     runner = HostRunner(config)
     runner.wake("coder", "warm up")
-    entry = json.loads((td / "conversations.json").read_text())["coder"]
-    conv = entry.get("session") if isinstance(entry, dict) else entry
+    conv = json.loads((td / "conversations.json").read_text())["coder"]
     with (signals / f"{conv}.jsonl").open("a") as f:
         f.write(json.dumps({"context_tokens": 77_000}) + "\n")      # the operator's own turn
     runner.wake("coder", "next")

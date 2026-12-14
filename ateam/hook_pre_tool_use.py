@@ -63,8 +63,7 @@ def _by_conversation(conv: str, team_dir: Path) -> str | None:
     try:
         live = json.loads((team_dir / "conversations.json").read_text())
         for name, cid in live.items():
-            sid = cid.get("session") if isinstance(cid, dict) else cid
-            if sid == conv:
+            if cid == conv:
                 return name
     except (OSError, ValueError):
         pass

@@ -485,10 +485,7 @@ def _path(team_dir, agent: str) -> Path:
 def _conversation(team_dir, agent: str) -> str:
     try:
         doc = json.loads((Path(team_dir) / "conversations.json").read_text(encoding="utf-8"))
-        entry = doc.get(agent)
-        if isinstance(entry, dict):
-            return str(entry.get("session") or "")
-        return str(entry or "")
+        return str(doc.get(agent) or "")
     except (OSError, ValueError, AttributeError):
         return ""
 

@@ -61,5 +61,26 @@ def test_the_command_line_reports_it():
     assert out.stdout.strip() == f"ateam {ateam.__version__}"
 
 
+def test_the_suite_runs_with_every_dev_dependency_installed():
+    """A module that needs an optional package skips itself when the package
+    is missing (pytest.importorskip), and the suite still exits 0. The
+    maintainers' own team found that: a checkout without claude-agent-sdk
+    passed while skipping test_runner_claude.py whole. A release is tested
+    in `pip install -e ".[dev]"`; this says so when it is not."""
+    import tomllib
+    from importlib import metadata
+    dev = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
+        "optional-dependencies"]["dev"]
+    missing = []
+    for req in dev:
+        name = re.split(r"[<>=!~\[; ]", req, maxsplit=1)[0]
+        try:
+            metadata.version(name)
+        except metadata.PackageNotFoundError:
+            missing.append(name)
+    assert not missing, (f"not installed: {', '.join(missing)}; tests that need them skip "
+                         f'themselves. Run: .venv/bin/pip install -e ".[dev]"')
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, *sys.argv[1:]]))

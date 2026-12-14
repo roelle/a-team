@@ -150,62 +150,53 @@ def test_a_harness_that_is_not_installed_says_so(team):
     assert out.startswith("[error:") and "not installed" in out
 
 
-def test_a_legacy_session_without_mount_signature_is_retired(team, capsys):
-    r = runner()
-    assert r.wake("coder", "first").endswith("first")
-    assert r.conversation_id("coder") == "ses_1"
-    assert r.mount_signature("coder") is not None
-    convs = json.loads((team / "conversations.json").read_text())
-    convs["coder"] = "ses_1"
-    (team / "conversations.json").write_text(json.dumps(convs))
-    out = r.wake("coder", "again")
-    captured = capsys.readouterr().out
-    assert "was created before mount signatures" in captured, (
-        f"did not detect legacy session:\n{captured}")
-    assert "heard" in out, f"turn failed after restart: {out}"
-    methods = [e["method"] for e in fake(team)["log"]]
-    assert methods.count("session/new") == 2
-    assert r.mount_signature("coder") is not None
+# --- a session that lost the team's tools ------------------------------------------------------
+# Seen live: the roster's first workspace changed, OpenCode resumed the
+# manager's session in the new directory without its team servers, and the
+# manager went deaf -- every reply stayed in its own transcript.
+
+def methods(team):
+    return [e["method"] for e in fake(team)["log"]]
 
 
-def test_a_session_with_matching_mount_resumes(team):
+def test_a_session_resumes_while_its_workspace_and_servers_are_unchanged(team):
     r = runner()
     r.wake("coder", "first")
     assert "heard" in r.wake("coder", "second")
-    methods = [e["method"] for e in fake(team)["log"]]
-    assert methods.count("session/new") == 1 and methods.count("session/resume") == 1
+    assert methods(team).count("session/new") == 1 and methods(team).count("session/resume") == 1
 
 
-def test_a_session_with_changed_workspace_is_retired(team, capsys):
+def test_a_changed_workspace_starts_a_new_conversation_and_says_why(team):
     r = runner()
-    assert r.wake("coder", "first").endswith("first")
-    new_workspace = str(team.parent / "workspace2")
-    Path(new_workspace).mkdir()
+    r.wake("coder", "first")
+    (team.parent / "workspace2").mkdir()
     doc = json.loads((team / "roster.json").read_text())
-    doc["workspaces"] = doc.get("workspaces", [])
-    doc["workspaces"].insert(0, new_workspace)
+    doc["workspaces"] = [str(team.parent / "workspace2")]
     (team / "roster.json").write_text(json.dumps(doc))
-    out = r.wake("coder", "again")
-    captured = capsys.readouterr().out
-    assert "workspace or server config changed" in captured, (
-        f"did not detect workspace change:\n{captured}")
-    assert "heard" in out, f"turn failed after restart: {out}"
-    methods = [e["method"] for e in fake(team)["log"]]
-    assert methods.count("session/new") == 2
+    assert "heard" in r.wake("coder", "again")
+    assert methods(team).count("session/new") == 2 and "session/resume" not in methods(team)
+    assert "this is a new conversation" in prompts(team)[-1]
+    assert [e["conversation"] for e in events(team, "session_retired")] == ["ses_1"]
+    convs = json.loads((team / "conversations.json").read_text())
+    assert convs["coder"] == "ses_2"                  # the file's shape is unchanged
 
 
-def test_an_unavailable_tool_call_returns_an_error(team):
+def test_a_session_from_before_signatures_is_resumed_not_retired(team):
+    r = runner()
+    r.wake("coder", "first")
+    (team / "acp_mounts.json").unlink()
+    assert "heard" in r.wake("coder", "again")
+    assert methods(team).count("session/new") == 1
+
+
+def test_a_turn_whose_team_tools_were_missing_fails_and_the_next_starts_fresh(team):
     r = runner()
     out = r.wake("coder", "unavailable")
-    assert out.startswith("[error:"), f"did not return error: {out}"
-    assert "no team tools" in out
-    assert "unavailable" in out
-
-
-def test_an_unavailable_tool_then_normal_text_still_errors(team):
-    r = runner()
-    out = r.wake("coder", "unavailable and more text")
-    assert out.startswith("[error:"), f"did not return error: {out}"
+    assert out.startswith("[error:") and "lost the team's tools" in out
+    assert not runner_lib.is_retryable(out) and not runner_lib.is_capacity(out)   # requeued
+    assert r.conversation_id("coder") is None
+    assert "heard" in r.wake("coder", "again")
+    assert methods(team).count("session/new") == 2
 
 
 if __name__ == "__main__":

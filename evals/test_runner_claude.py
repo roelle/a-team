@@ -475,7 +475,7 @@ def test_an_agent_is_offered_only_what_it_may_call(team, api):
     assert ateam_size < 26_000, (
         f"a-team tool definitions grew to {ateam_size} chars"
         f" (measured 25,500 chars on claude-agent-sdk 0.2.x);"
-        f" check the most recent change to ateam/server_*.py")
+        f" check the most recent change to ateam/mcp_*.py")
 
 
 

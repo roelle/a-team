@@ -2329,9 +2329,7 @@ class Supervisor:
                                                failures=hard, error=reply[:300])
                 except Exception:
                     pass
-            if agent not in self._escalated and (
-                    streak >= config.ESCALATE_AFTER_FAILURES
-                    or "no team tools" in (reply or "")):
+            if streak >= config.ESCALATE_AFTER_FAILURES and agent not in self._escalated:
                 self._escalated.add(agent)
                 self._save_escalations({agent: reply})
                 self._escalate(agent, streak, reply)

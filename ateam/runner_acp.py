@@ -277,22 +277,23 @@ class AcpRunner(Runner):
                  "env": [{"name": k, "value": v} for k, v in env.items()]}
                 for s in SERVERS]
 
-    def _mount_signature(self, agent: str, cwd: str, servers: list[dict]) -> str:
-        slim = [{"name": s.get("name"), "command": s.get("command"),
-                 "args": s.get("args"),
-                 "env": sorted([(e["name"], e.get("value", ""))
-                                for e in (s.get("env") or [])])}
+    def _mount_signature(self, cwd: str, servers: list[dict]) -> str:
+        """What a session was opened with: its directory and team servers."""
+        slim = [{"name": s.get("name"), "command": s.get("command"), "args": s.get("args"),
+                 "env": sorted((e["name"], e.get("value", "")) for e in s.get("env") or [])}
                 for s in servers]
-        payload = json.dumps({"cwd": cwd, "plugin_dir": self.plugin_dir,
-                              "servers": slim},
+        payload = json.dumps({"cwd": cwd, "plugin_dir": self.plugin_dir, "servers": slim},
                              sort_keys=True)
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
-    def _check_mount(self, agent: str, cwd: str, servers: list[dict]) -> bool:
-        stored = self.mount_signature(agent)
-        if stored is None:
-            return False
-        return stored == self._mount_signature(agent, cwd, servers)
+    def _retire(self, agent: str, conv: str, why: str) -> None:
+        print(f"    {agent}: {why}", flush=True)
+        self.reset(agent)
+        try:
+            self.observer.record_event("session_retired", agent=agent, conversation=conv,
+                                       reason=why)
+        except Exception:
+            pass
 
     def _call(self, conn: _Conn, method: str, params: dict, deadline: float, on_message=None):
         """Send a request and wait for its answer, handling what comes first."""
@@ -324,13 +325,7 @@ class AcpRunner(Runner):
         model, _ = self.resolved_model(agent, spec.get("model") or self.model, None)
         cwd = spaces[0] if spaces else str(Path.cwd())
         texts, calls, usage = [], {}, {"turn": None, "used": None, "cost": None}
-        state = {"session": None, "replaying": False, "unavailable_team_tools": []}
-        notice: str | None = None
-
-        def _out(result: str) -> str:
-            if notice:
-                return f"{notice}\n\n{result}" if result.strip() else f"{notice}"
-            return result
+        state = {"session": None, "replaying": False, "toolless": []}
         conn = _Conn(self._argv(), self._env(agent, cwd), cwd)
 
         def on_message(m: dict) -> None:
@@ -345,25 +340,18 @@ class AcpRunner(Runner):
             caps = (init.get("agentCapabilities") or {})
             session_caps = caps.get("sessionCapabilities") or {}
             servers = self._mcp_servers(agent)
+            sig = self._mount_signature(cwd, servers)
             conv, fresh, res = self.conversation_id(agent), False, {}
-            mount_ok = self._check_mount(agent, cwd, servers) if conv else False
-            if conv and not mount_ok:
-                if self.mount_signature(agent) is None:
-                    notice = (f"[session {conv} was created before mount signatures,"
-                              f" retired — starting a new one]")
-                else:
-                    notice = (f"[workspace or server config changed since session {conv}"
-                              f" was created, retired — starting a new one]")
-                print(f"    {agent}: {notice}", flush=True)
-                self.reset(agent)
+            if conv and not _mount_matches(self.team_dir, conv, sig):
+                # OpenCode resumed such a session without the team's tools,
+                # whatever mcpServers the resume passed: the agent went deaf
+                # and its replies stayed in its own transcript.
+                self._retire(agent, conv, f"conversation {conv} began in another workspace "
+                                          "or with other team servers; starting a new one")
                 conv = None
-                message = f"{notice}\n\n{message}"
-                try:
-                    self.observer.record_event("session_retired", agent=agent,
-                                               reason=notice)
-                except Exception:
-                    pass
-            elif conv:
+                message = ("[Your workspace or team servers changed, so this is a new "
+                           "conversation. Your memories are as you left them.]\n\n" + message)
+            if conv:
                 try:
                     if "resume" in session_caps:
                         res = self._call(conn, "session/resume", {"sessionId": conv, "cwd": cwd,
@@ -387,13 +375,13 @@ class AcpRunner(Runner):
                 res = self._call(conn, "session/new", {"cwd": cwd, "mcpServers": servers},
                                  deadline, on_message)
                 conv, fresh = res["sessionId"], True
-                sig = self._mount_signature(agent, cwd, servers)
                 # Bound before the work is delivered (Runner.wake).
-                self.remember_conversation(agent, conv, mount_signature=sig)
+                self.remember_conversation(agent, conv)
+                _mount_matches(self.team_dir, conv, sig)
             state["session"] = conv
             err = self._set_model(conn, conv, res, model, deadline, on_message)
             if err:
-                return _out(err)
+                return err
             text = message
             if fresh:
                 text = (persona.brief(agent, agents, self.scopes.shared_dir())
@@ -414,20 +402,20 @@ class AcpRunner(Runner):
                     continue
                 if m is None:
                     tail = " | ".join(conn.stderr[-3:])
-                    return _out(f"[error: {self.label} exited mid-turn{': ' + tail if tail else ''}]")
+                    return f"[error: {self.label} exited mid-turn{': ' + tail if tail else ''}]"
                 if m.get("id") == rid and "method" not in m:
                     if "error" in m:
                         e = m["error"] if isinstance(m["error"], dict) else {"message": m["error"]}
-                        return _out(f"[error: {self.label}: {e.get('message') or e}]")
+                        return f"[error: {self.label}: {e.get('message') or e}]"
                     result = m.get("result") or {}
                 else:
                     on_message(m)
         except AcpError as e:
-            return _out(f"[error: {self.label}: {e}]")
+            return f"[error: {self.label}: {e}]"
         except RuntimeError as e:
-            return _out(f"[error: {self.label}: {e}]")
+            return f"[error: {self.label}: {e}]"
         except queue.Empty:
-            return _out(f"[error: {self.label} did not answer within {self.timeout:.0f}s]")
+            return f"[error: {self.label} did not answer within {self.timeout:.0f}s]"
         finally:
             conn.close()
 
@@ -435,19 +423,21 @@ class AcpRunner(Runner):
         usage["turn"] = (result or {}).get("usage")
         self._record(agent, conv, model, t0, usage)
         if cancel.is_set():
-            return _out("[error: turn cancelled]")
+            return "[error: turn cancelled]"
         if result is None or stop == "cancelled":
             # Not the word with_retry waits out: this turn had its time,
             # unless it spent it being refused for capacity.
-            return _out(f"[error: the turn ran past {self.timeout:.0f}s{capacity_note(conn.stderr)}]")
+            return f"[error: the turn ran past {self.timeout:.0f}s{capacity_note(conn.stderr)}]"
         if stop == "refusal":
-            return _out(f"[error: {self.label}: the model refused to continue]")
-        unavailable = state.get("unavailable_team_tools", [])
-        if unavailable:
-            tools = ", ".join(sorted(set(unavailable)))
-            return _out(f"[error: {self.label} session {conv} has no team tools;"
-                        f" {agent} tried to call {tools} but they are unavailable]")
-        return _out("".join(texts).strip())
+            return f"[error: {self.label}: the model refused to continue]"
+        if state["toolless"]:
+            # Not a word with_retry waits out, and not one that reads as
+            # capacity: the mail is requeued and the next turn starts fresh.
+            self._retire(agent, conv, f"conversation {conv} had lost the team's tools "
+                                      f"({', '.join(state['toolless'])}); starting a new one")
+            return (f"[error: {self.label}: conversation {conv} had lost the team's tools; "
+                    "it is retired and the next turn starts a new one]")
+        return "".join(texts).strip()
 
     def _set_model(self, conn, conv, res, model, deadline, on_message) -> str | None:
         """Put the session on `model` if it is not on it. An error to return,
@@ -539,12 +529,9 @@ class AcpRunner(Runner):
         if not out and u.get("rawOutput") is not None:
             out = json.dumps(u["rawOutput"], default=str)
         failed = u.get("status") == "failed"
-        is_team = c.get("original", c["tool"]).startswith("ateam_")
-        if failed and "unavailable" in out.lower() and is_team:
-            if c["tool"] not in state.setdefault("unavailable_team_tools", []):
-                state["unavailable_team_tools"].append(c["tool"])
-                print(f"    {agent}: team tool {c['tool']} is unavailable"
-                      f" — the session lacks team MCP servers", flush=True)
+        if failed and "unavailable tool" in out.lower() and c.get("original", "").startswith("ateam_") \
+                and c["tool"] not in state["toolless"]:
+            state["toolless"].append(c["tool"])     # OpenCode: "tried to call unavailable tool"
         try:
             self.observer.record_tool_call(
                 agent=agent, conversation=state["session"] or "", tool=c["tool"], args=c["args"],
@@ -617,6 +604,27 @@ def _model_option(res: dict) -> dict | None:
                 "options": [{"value": x.get("modelId"), "name": x.get("name")}
                             for x in m["availableModels"]]}
     return None
+
+
+def _mount_matches(team_dir, conv: str, sig: str) -> bool:
+    """Whether `conv` was opened with this signature (kept in
+    <team_dir>/acp_mounts.json). One opened before signatures were kept is
+    taken as it is: a session that did lose its tools is caught when a team
+    tool call fails."""
+    path = Path(team_dir) / "acp_mounts.json"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        doc = {}
+    if conv in doc:
+        return doc[conv] == sig
+    doc[conv] = sig
+    try:
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    except OSError:
+        pass
+    return True
 
 
 def _cost_delta(team_dir, conv: str, total: float) -> float | None:
