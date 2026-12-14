@@ -1,0 +1,23 @@
+[
+  {
+    "id": "escalation",
+    "base": "5c853e0",
+    "hidden": {"evals/test_needs_you.py": "84eda01", "evals/test_dispatch.py": "84eda01"},
+    "hidden_tests": ["evals/test_needs_you.py", "evals/test_dispatch.py"],
+    "spec": "\"Waiting on you\" misses unanswered escalations.\n\nWhen an agent fails several turns in a row, the supervisor sends one blocker about it (kind \"blocker\", from \"supervisor\", with a \"failing\" field naming the failing agent) to the manager agent, or to the operator when the team has no manager. Record.needs_you() in ateam/record.py, which feeds the app's \"Waiting on you\" list, lists only questions and blockers addressed to the operator. So an escalation sent to a manager that the manager never relays shows up nowhere a person reads, for the whole outage.\n\nMake the supervisor's failure blocker appear in needs_you() whoever it was addressed to. It must still clear the way failure notices already clear: once the failing agent's turn works. A manager replying to it must not clear it. Only the supervisor's failure blocker qualifies: an agent's message, or a question from the supervisor, that happens to carry a \"failing\" field still waits on its addressee as before.\n\nAdd tests that fail on the old code."
+  },
+  {
+    "id": "openai-judge",
+    "base": "5c853e0",
+    "hidden": {"evals/test_recall.py": "cc4b18b"},
+    "hidden_tests": ["evals/test_recall.py"],
+    "spec": "Add a recall judge for any OpenAI-compatible endpoint.\n\nToday a team whose only model provider is an OpenAI-compatible endpoint (OpenRouter, vLLM, llama.cpp, a proxy) needs a bespoke script (CommandJudge) to judge recall. Build it in, in ateam/recall.py, standard library only:\n\n- The roster's memory_recall \"judge_via\": \"openai\" selects a new backend class `OpenAICompatible(cfg)`, configured by \"base_url\" (the endpoint root, e.g. https://openrouter.ai/api/v1; requests go to POST {base_url}/chat/completions), \"judge\" (the model) and \"key_env\" (the name of the environment variable holding the key, sent as `Authorization: Bearer <key>`, never in the URL).\n- The request body has the model, temperature 0, response_format {\"type\": \"json_object\"}, and the prompt as one user message.\n- `.available` is true only with a base_url and a key. key_env has no default for this backend: the Gemini default (GEMINI_API_KEY) must not be inherited, so without a key_env of its own the backend is unavailable and `.ask` raises a RuntimeError that mentions key_env.\n- `.ask(prompt)` returns the JSON object the model answered, also when the model wraps it in a ```json fenced block. Errors from the endpoint propagate (recall already falls back to names when a judge fails).\n- `.embed(...)` raises RuntimeError with \"does not embed\" in the message.\n- `recall.backend_for(cfg)` with judge_via \"openai\" returns the existing `_Pair` with no embedder and this judge: `can_embed` is false and the pair's `.embed` raises \"no embedder\", even when GEMINI_API_KEY is set in the environment.\n- It serves memory_triggers.judge and principle_judge too, since those go through backend_for.\n\nDocument it in the README's recall section and add tests that fail on the old code."
+  },
+  {
+    "id": "repeat-posts",
+    "base": "cc4b18b",
+    "hidden": {"evals/test_repeat_posts.py": "ff7871f"},
+    "hidden_tests": ["evals/test_repeat_posts.py"],
+    "spec": "Agents repeat channel posts that missed their thread.\n\nSeen live: an agent posted a reply at the top of a channel without its thread, took it for lost, and posted it four more times there, each waking a teammate. Fix both halves in post_to_channel (ateam/mcp_bus.py):\n\n1. When post_to_channel is given a task_id and no thread, and that task is linked to a thread in that same channel (tasks carry \"channel\" and \"thread\"), post in the task's thread.\n2. Refuse the same post by the same agent to the same place (same channel, same thread or both top-level) within 15 minutes, ignoring differences in whitespace. The tool's result must start with \"[refused\", contain the id of the earlier post, and say \"at the top of the channel\" when the earlier post was not in a thread; nothing is posted. Posting the same text into a thread (a different place) is not a repeat, and neither is another agent posting the same text.\n\nUpdate the tool's description for task_id, and add tests that fail on the old code."
+  }
+]

@@ -164,6 +164,26 @@ def test_commands_write_only_in_the_workspace_and_never_see_the_key(team, api):
     assert "key=[]" in (out["result"] or "") + (out["error"] or ""), "the key reached the shell"
 
 
+def test_the_sandbox_mode_is_configurable_and_checked(team, monkeypatch):
+    """Inside an unprivileged container Codex's sandbox cannot start
+    (bubblewrap: "Creating new namespace failed"), so every command failed;
+    the container is the sandbox there."""
+    with pytest.raises(ValueError, match="sandbox must be one of"):
+        CodexRunner({"sandbox": "yolo"})
+    seen = []
+
+    def call(self, srv, method, params, deadline, on_message=None):
+        seen.append((method, params))
+        if method == "thread/start":
+            raise RuntimeError("stop here")
+        return {}
+    monkeypatch.setattr(CodexRunner, "_call", call)
+    for mode, want in ((None, "workspace-write"), ("danger-full-access", "danger-full-access")):
+        seen.clear()
+        CodexRunner({"codex": "/bin/true", **({"sandbox": mode} if mode else {})}).wake("coder", "go")
+        assert [p["sandbox"] for m, p in seen if m == "thread/start"] == [want]
+
+
 @needs_codex
 def test_a_withheld_tool_is_not_offered(team, api):
     doc = json.loads((team / "roster.json").read_text())

@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.33.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.34.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.33.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.34.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -702,7 +702,11 @@ and says what is missing.
   `/etc` failed with "Read-only file system". Reads are not held, so this is
   not containment. Network is on; `"network": false` turns it off. Nobody is
   asked anything mid-turn: a command the sandbox refuses just fails, and the
-  agent sees that.
+  agent sees that. Inside an unprivileged container the sandbox cannot
+  start (bubblewrap: "Creating new namespace failed"), and every command
+  fails; there, set `"sandbox": "danger-full-access"` in the runner config
+  and let the container contain the agent, as it does OpenCode and Claude
+  agents. `"read-only"` is the third choice.
 - **Provider keys are unset in agents' shells.** OpenAI, Anthropic and Gemini
   keys are excluded; `echo $OPENAI_API_KEY` printed nothing.
 - **`tools_off` takes any runtime's names.** `run_command` withholds the
@@ -2523,7 +2527,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.33.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.34.0"
 python -m ateam.supervisor --version
 ```
 

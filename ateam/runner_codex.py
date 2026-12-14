@@ -27,6 +27,12 @@ so this does not claim containment: an agent can read anything the supervisor
 can. Nothing is asked of a person mid-turn: a command the sandbox refuses
 fails, and the agent sees that.
 
+Where Codex's sandbox cannot start -- inside an unprivileged container,
+bubblewrap cannot make a namespace ("Creating new namespace failed:
+Permission denied"), so every command fails -- "sandbox":
+"danger-full-access" runs commands as the supervisor's user, as the OpenCode
+and Claude runners do. The container is then the only containment.
+
 Requires the Codex CLI, 0.166 or later (`npm install -g @openai/codex`), or
 "codex" in the config naming one.
 
@@ -34,6 +40,7 @@ Config (ATEAM_RUNNER_CONFIG), all optional:
     {"model": "gpt-6.1-sol", "effort": "medium", "workers": true,
      "timeout": 600, "max_turn_tokens": 1000000, "network": true,
      "web_search": true, "codex": "/path/to/codex",
+     "sandbox": "workspace-write",      # or "read-only", "danger-full-access"
      "provider": {"base_url": "https://api.openai.com/v1",
                   "env_key": "OPENAI_API_KEY"},
      "models": ["an-id-newer-than-this-file"]}
@@ -68,6 +75,7 @@ MODELS = [{"id": "gpt-6.1-sol", "label": "GPT-6.1 Sol"},
           {"id": "gpt-6-astra", "label": "GPT-6 Astra"},
           {"id": "gpt-6-luna", "label": "GPT-6 Luna"},
           {"id": "gpt-6.1-terra", "label": "GPT-6.1 Terra"}]
+SANDBOXES = ("workspace-write", "read-only", "danger-full-access")
 PROVIDER = {"name": "a-team", "base_url": "https://api.openai.com/v1",
             "env_key": "OPENAI_API_KEY", "wire_api": "responses"}
 
@@ -204,6 +212,9 @@ class CodexRunner(Runner):
         self.timeout = self.config.get("timeout", cfg.TURN_TIMEOUT_S)
         self.use_workers = self.config.get("workers", True)
         self.provider = {**PROVIDER, **(self.config.get("provider") or {})}
+        self.sandbox = self.config.get("sandbox", "workspace-write")
+        if self.sandbox not in SANDBOXES:
+            raise ValueError(f"sandbox must be one of {', '.join(SANDBOXES)}, not {self.sandbox!r}")
         self.scopes = scope.load()
         self._live: dict[str, threading.Event] = {}    # agent -> cancel its turn
 
@@ -417,7 +428,7 @@ class CodexRunner(Runner):
                                                           "version": _version()},
                                            "capabilities": None}, deadline, on_message)
             srv.send("initialized", notify=True)
-            thread_params = {"model": model, "cwd": cwd, "sandbox": "workspace-write",
+            thread_params = {"model": model, "cwd": cwd, "sandbox": self.sandbox,
                              "approvalPolicy": "never",
                              "developerInstructions": persona.brief(agent, agents, self.scopes.shared_dir())}
             conv = self.conversation_id(agent)

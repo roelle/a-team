@@ -7,6 +7,28 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.34.0] - 2026-12-14
+
+### Added
+- **The Codex runner's sandbox is a setting**: `"sandbox"` in its config
+  is `"workspace-write"` (the default, as before), `"read-only"` or
+  `"danger-full-access"`, and anything else is refused. Inside an
+  unprivileged container Codex's sandbox cannot start: bubblewrap fails
+  with "Creating new namespace failed: Permission denied", so every
+  command a Codex agent ran failed (found setting up Codex in the
+  maintainers' own incus container). With `"danger-full-access"`, commands
+  run as the supervisor's user, as they do on the OpenCode and Claude
+  runners, and the container is the only containment.
+- **`bench/sbs`: one agent, one real task, on different harnesses and
+  models.** Each task is a change the maintainers' own team already made,
+  started again from the code before it. The tests that shipped with the
+  change are kept from the agent and graded after; the run must also add
+  no suite failure the base did not have. Cost is what OpenRouter billed
+  during the run, less what the maintainers' team spent in the same
+  minutes. Results come in a later release's notes.
+- **`bench/handover/handover_eval.py`** (4.33.0's measurement) is
+  documented in its own docstring.
+
 ## [4.33.0] - 2026-12-14
 
 ### Added
@@ -2025,7 +2047,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.33.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.34.0...HEAD
+[4.34.0]: https://github.com/roelle/a-team/compare/v4.33.0...v4.34.0
 [4.33.0]: https://github.com/roelle/a-team/compare/v4.32.0...v4.33.0
 [4.32.0]: https://github.com/roelle/a-team/compare/v4.31.0...v4.32.0
 [4.31.0]: https://github.com/roelle/a-team/compare/v4.30.0...v4.31.0
