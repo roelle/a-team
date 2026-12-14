@@ -280,7 +280,8 @@ class AcpRunner(Runner):
     def _mount_signature(self, agent: str, cwd: str, servers: list[dict]) -> str:
         slim = [{"name": s.get("name"), "command": s.get("command"),
                  "args": s.get("args"),
-                 "env_keys": sorted([e["name"] for e in (s.get("env") or [])])}
+                 "env": sorted([(e["name"], e.get("value", ""))
+                                for e in (s.get("env") or [])])}
                 for s in servers]
         payload = json.dumps({"cwd": cwd, "plugin_dir": self.plugin_dir,
                               "servers": slim},

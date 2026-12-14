@@ -98,6 +98,10 @@ def is_retryable(text: str) -> bool:
     # four times just spends four times as long being wrong.
     if "not found" in low or "not supported" in low or "api key" in low:
         return False
+    # A toolless session is a configuration error, not an outage that might
+    # resolve. Retrying it just repeats the same unavailable-tool warnings.
+    if "no team tools" in low:
+        return False
     return any(k in low for k in RETRYABLE)
 
 
