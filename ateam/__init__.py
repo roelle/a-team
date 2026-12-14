@@ -4,7 +4,7 @@
 # `python -m ateam.supervisor --version` prints it. See RELEASING.md.
 import os
 
-__version__ = "4.35.0"
+__version__ = "4.35.1"
 
 
 def _adopt_old_names() -> None:

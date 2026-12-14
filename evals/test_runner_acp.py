@@ -233,10 +233,20 @@ def test_past_the_hard_limit_the_turn_is_cut_handed_over_and_its_mail_goes_back(
     assert events(team, "handover")[-1]["cut"] is True
 
 
-def test_a_conversation_that_starts_past_the_limit_does_not_hand_over_at_once(team):
+def test_a_conversation_started_from_a_handover_does_not_hand_over_at_once(team):
     r = runner(handover={"at": 50_000})
-    r.wake("coder", "a huge first message context:60000")
-    assert not (team / "handovers").exists() and r.conversation_id("coder") == "ses_1"
+    (team / "handovers").mkdir()
+    (team / "handovers" / "coder.json").write_text(json.dumps({"used": 120000, "text": "HANDOVER: x"}))
+    r.wake("coder", "carry on context:60000")
+    assert not (team / "handovers" / "coder.json").exists() and r.conversation_id("coder") == "ses_1"
+
+
+def test_a_new_conversation_that_grows_past_the_limit_in_its_first_turn_hands_over(team):
+    """OpenCode may report the context only late in a turn (seen live: once,
+    at 60,893): the first reading is no baseline."""
+    r = runner(handover={"at": 50_000})
+    r.wake("coder", "a long first turn context:60000")
+    assert (team / "handovers" / "coder.json").exists() and r.conversation_id("coder") is None
 
 
 def test_without_handover_configured_a_long_conversation_carries_on(team):

@@ -7,6 +7,18 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.35.1] - 2026-12-14
+
+### Fixed
+- **A new OpenCode conversation that grows past the handover limit in its
+  first turn hands over.** The guard against handing over on every turn
+  (a conversation that starts past `at`) took the first context reading of
+  any new conversation as its starting size and waited for it to double.
+  But OpenCode may report the size first late in a turn: in the side-by-side
+  bench a conversation reached 60,893 tokens against a 60,000 limit,
+  reported once, and never handed over. The guard now applies only to a
+  conversation that began from a handover, the case it was for.
+
 ## [4.35.0] - 2026-12-14
 
 ### Changed
@@ -2074,7 +2086,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.35.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.35.1...HEAD
+[4.35.1]: https://github.com/roelle/a-team/compare/v4.35.0...v4.35.1
 [4.35.0]: https://github.com/roelle/a-team/compare/v4.34.0...v4.35.0
 [4.34.0]: https://github.com/roelle/a-team/compare/v4.33.0...v4.34.0
 [4.33.0]: https://github.com/roelle/a-team/compare/v4.32.0...v4.33.0

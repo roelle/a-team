@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.1"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.1"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -810,8 +810,8 @@ carries the agent's brief, because ACP has no system prompt.
 
   Past `hard`, the turn is cut where it stands and handed over the same
   way, and its mail goes back for the fresh conversation. A conversation
-  that began this turn hands over only once it has doubled, so one that
-  starts large does not hand over on every turn. Each handover is a
+  that began from a handover hands over again only once it has doubled, so
+  one that starts large does not hand over on every turn. Each handover is a
   `handover` event. It is off by default. On 11 real conversations from
   the maintainers' own team, cut at 100k tokens, a handover written this
   way scored 4.18 of 5 against 2.18 for none, rated by a judge from another
@@ -2538,7 +2538,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.1"
 python -m ateam.supervisor --version
 ```
 

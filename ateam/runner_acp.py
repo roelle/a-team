@@ -319,10 +319,13 @@ class AcpRunner(Runner):
         h = self.handover
         if not h or not isinstance(used, int) or state.get("writing_handover"):
             return
-        # A conversation that began this turn starts at the size of the brief,
-        # the handover and the mail; it has to grow before handing over again,
-        # or one that starts past "at" hands over on every turn.
-        base = state.setdefault("base", used) if state.get("fresh") else 0
+        # A conversation that began this turn from a handover starts at the
+        # size of the brief, the handover and the mail; it has to grow before
+        # handing over again, or one that starts past "at" hands over on every
+        # turn. Only then: OpenCode may report the size first late in a turn
+        # (seen: once, at 60,893), and a fresh conversation without a
+        # handover that grows past "at" should hand over like any other.
+        base = state.setdefault("base", used) if state.get("handed_in") else 0
         if used >= h["at"] and used >= 2 * base and not state.get("handover_due"):
             state["handover_due"] = used
             turn = steer.turn_of(self.team_dir, agent)
@@ -485,6 +488,7 @@ class AcpRunner(Runner):
                     # Given once, to the conversation it starts; kept as
                     # <agent>.used.json for the record.
                     _handover_used(self.team_dir, agent, ho)
+                    state["handed_in"] = True
                     message = (f"[Handover from your previous conversation, which reached "
                                f"{ho.get('used') or 0:,} tokens]\n{ho['text']}\n\n---\n\n" + message)
                 text = (persona.brief(agent, agents, self.scopes.shared_dir())
