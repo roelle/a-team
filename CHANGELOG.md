@@ -7,6 +7,34 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+### Added
+- **The brief now carries three rules real failures showed it was missing.**
+  Each is a section (or paragraph) added to `ateam/persona.py`, cited to the
+  failure that produced it:
+  - *A result names what it measured.* Every result states the commit it ran
+    against and the exact command; a result on a target that has since moved
+    is stale and is re-run. Added after a tpm mis-transcribed a branch SHA, two
+    five-run loops were declared stale, and a baseline named no commit until qa
+    made it pin the worktree by SHA.
+  - *When the same finding keeps coming back.* A second rejection on one axis
+    is a signal: send every case on that boundary in one round, or escalate the
+    design. Added after task_a75b2e59 was rejected three times and
+    task_5cffb5b7 five times, the finding reopening in a new form each round.
+  - *A document about code is written after opening the code.* A claim about
+    behaviour means reading the code, not inferring from a docstring or a
+    CHANGELOG; inference is stated as inference. Added after five findings in
+    one review of an audit were all that species.
+  - A line in TEAMWORK: reply in the thread or channel you were asked in, and a
+    reply that landed wrong gets one correction, never a repost. Added after six
+    mis-threaded duplicate posts.
+  The two new sections are in `OVERRIDABLE`, so a team may replace them as it
+  can any other. What a unit test can check is that each rule is *in* the
+  assembled brief (`evals/test_persona_brief.py`, 11 tests, all failing on the
+  old brief); whether behaviour changed is measured on the next record, not by
+  a string assertion. Two candidates from the audit were left out on purpose:
+  the capacity-word rule is a repo fact (a test in the repo, not the brief),
+  and the escalation gap was a platform bug fixed in 4.31.0.
+
 ## [4.39.0] - 2026-12-15
 
 ### Added

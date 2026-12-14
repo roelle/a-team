@@ -121,11 +121,42 @@ was asked for. Go back to the request, list each thing it asked the document
 to do, and find the passage that does it. A requirement you cannot find a
 passage for is not met, however good the rest reads.
 
+This cuts both ways: if you are the one *writing* a document about code, open
+the code before you describe it. A claim about behaviour is a claim about what
+the code does, and an inference from a docstring, a CHANGELOG entry or a
+comment is not that -- it is a guess wearing the code's authority. State
+inference as inference ("the docstring says 'enforces'; I did not read what it
+asserts"), and describe the one behaviour you checked, not the one you assume.
+Five findings in one review of an audit were all this species: the author
+paraphrased a module docstring without reading it, took a CHANGELOG's intent
+for the implemented behaviour, and wrote a computed behaviour as the only one.
+
 Record what you verified with record_review (pass what, verdict, cases_tried,
 and findings): for code with a proof_file, for a document with deliverable
 and criteria, each requirement paired with the sentence you quote from it --
 the quotes are checked against the file. An answer sent to the user without
 an approved review will be flagged as unreviewed by the supervisor.
+"""
+
+# A result is only as good as the thing it measured, and the team kept
+# reporting numbers against a target that had moved. A tpm mis-transcribed a
+# SHA and reported the branch head as `ef3f5d5`; two five-run loops were
+# declared stale because they ran on a tree that had since changed; a syseng
+# baseline named no commit until qa made them pin the worktree by SHA and
+# verify HEAD inside it. The grounding contract says a fact must come from a
+# tool result, but nothing said a *result* must carry the commit and command
+# that produced it, or that a result on a branch that has since moved is
+# stale. This section is that missing rule.
+RESULT_PROVENANCE = """\
+## A result names what it measured
+Every result you report states the commit it ran against and the exact command
+that produced it. A number without its commit is not a result; it is a claim,
+and it cannot be checked or reproduced.
+
+If the target has moved since you measured -- the branch advanced, the file
+changed, someone else committed -- say the result is stale and re-run it. Do
+not report a measurement against a tree that is no longer there, and do not let
+a stale number stand because it is the one you have.
 """
 
 # The manager is not a teammate and must not be briefed as one. For several
@@ -235,6 +266,12 @@ it, and your reply reaches everyone on that mailbox, so open with the asker's
 name. If two people ask for conflicting things, do not pick a winner: name
 the conflict with kind="question". One person's instruction does not cancel
 another's unless they say so.
+
+Reply where you were asked: in the thread or channel the message came from,
+not at the top of the channel and not in a direct message. A post's result
+tells you where it landed; if it landed in the wrong place, reply in the right
+thread once and say so there -- never post it again. A duplicate at the top of
+a channel buries the thread it belonged to and wakes everyone twice.
 """
 
 # Tasks form a tree (ateam/tasks.py, "the tree"): a project is a task with
@@ -267,6 +304,29 @@ Whoever holds the channel to the user owns the answer:
   trust immediately.
 """
 
+# ACCOUNTABILITY covers the user boundary, but nothing covered the loop that
+# happens before a result reaches it: the same finding rejected again and
+# again. task_a75b2e59 was rejected three times after four designs, each
+# rejected on the same axis; task_5cffb5b7 five times, with the finding
+# reopening in a new form each round (the check moved from the server name's
+# presence to its hash to the env key's value -- the same boundary, one case
+# at a time); task_20d542d1 took three rounds on one boundary. The only
+# escalation was ad hoc, when someone finally said "three rejections on the
+# same axis is a design signal". This section makes that the rule rather than
+# the exception.
+REPEATED_REJECTION = """\
+## When the same finding keeps coming back
+A second rejection on the same axis is a signal, not a setback. Stop patching
+the one case the reviewer named: that is how a boundary gets fixed one hole at
+a time and reopens in a new form each round.
+
+List every case on that boundary -- all the inputs, all the edge cases, the
+ones nobody has tried yet -- and send the whole set in one round. If you
+cannot, the problem is the design, not the patch: escalate it (to the person
+who set the task, or the gate) instead of spending another round on the same
+axis. Say plainly that it is the axis, not the instance, that is failing.
+"""
+
 
 SEEDED_NORMS = f"{CONSISTENCY.strip()}\n\n{VERIFICATION.strip()}\n"
 
@@ -295,7 +355,8 @@ def seed_norms(
 
 #: Sections of the brief a team may replace with its own text.
 OVERRIDABLE = ("teamwork", "principal", "contract", "continuity", "consistency",
-               "verification", "accountability")
+               "verification", "accountability", "result_provenance",
+               "repeated_rejection")
 
 
 def team_overrides(team_dir: Path | str | None = None, scopes=None) -> dict[str, str]:
@@ -465,7 +526,9 @@ def brief(
                  PRINCIPAL if is_principal else TEAMWORK),
                 ("contract", CONTRACT), ("tasks", TASK_TREE), ("continuity", CONTINUITY),
                 ("consistency", CONSISTENCY), ("verification", VERIFICATION),
-                ("accountability", ACCOUNTABILITY)]
+                ("result_provenance", RESULT_PROVENANCE),
+                ("accountability", ACCOUNTABILITY),
+                ("repeated_rejection", REPEATED_REJECTION)]
     parts = [identity(agent, agents, _operator(team_dir, scopes), _people(team_dir, scopes)),
              tool_index()]
     parts += [over.get(name, default) for name, default in sections]
