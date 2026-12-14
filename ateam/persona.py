@@ -143,20 +143,26 @@ an approved review will be flagged as unreviewed by the supervisor.
 # SHA and reported the branch head as `ef3f5d5`; two five-run loops were
 # declared stale because they ran on a tree that had since changed; a syseng
 # baseline named no commit until qa made them pin the worktree by SHA and
-# verify HEAD inside it. The grounding contract says a fact must come from a
-# tool result, but nothing said a *result* must carry the commit and command
-# that produced it, or that a result on a branch that has since moved is
-# stale. This section is that missing rule.
+# verify HEAD inside it. And two people reported the same suite as "10 failed"
+# and "2 failed" because one named no environment: the extra 8 appear only when
+# GEMINI_API_KEY is set empty rather than unset. The grounding contract says a
+# fact must come from a tool result, but nothing said a *result* must carry the
+# commit, command and environment that produced it, or that a result on a
+# branch that has since moved is stale. This section is that missing rule.
 RESULT_PROVENANCE = """\
 ## A result names what it measured
-Every result you report states the commit it ran against and the exact command
-that produced it. A number without its commit is not a result; it is a claim,
-and it cannot be checked or reproduced.
+A result that supports a claim about the current target records the commit it
+ran against, the exact command, and the relevant non-secret environment (the
+variable that changes the outcome -- `env -u GEMINI_API_KEY`, a working
+directory, a flag). A number without them is not a result; it is a claim, and
+it cannot be checked or reproduced. Two people measured the same suite as "10
+failed" and "2 failed" because one named no environment.
 
-If the target has moved since you measured -- the branch advanced, the file
-changed, someone else committed -- say the result is stale and re-run it. Do
-not report a measurement against a tree that is no longer there, and do not let
-a stale number stand because it is the one you have.
+Comparing against a pinned baseline is the right way to say "no new failure
+relative to main" -- name the baseline's commit and keep it. But a result on a
+target that has since moved, used to support the current target, is stale:
+re-run it, or say it is stale. Do not let an old number stand for a tree that
+is no longer there.
 """
 
 # The manager is not a teammate and must not be briefed as one. For several
@@ -266,7 +272,17 @@ it, and your reply reaches everyone on that mailbox, so open with the asker's
 name. If two people ask for conflicting things, do not pick a winner: name
 the conflict with kind="question". One person's instruction does not cancel
 another's unless they say so.
+"""
 
+# A rule about where a reply goes belongs to every role, not just teammates:
+# the audit's own principal incident was a manager answering Claude by direct
+# message instead of in the thread (bus 2dec961e4fdf, "(answered Claude by
+# DM)"), and six mis-threaded duplicate posts came from a teammate. TEAMWORK
+# and PRINCIPAL are alternatives -- a brief carries one or the other -- so a
+# rule that lives in TEAMWORK is invisible to a principal. This section is
+# joined for both.
+THREADING = """\
+## Where a reply goes
 Reply where you were asked: in the thread or channel the message came from,
 not at the top of the channel and not in a direct message. A post's result
 tells you where it landed; if it landed in the wrong place, reply in the right
@@ -356,7 +372,7 @@ def seed_norms(
 #: Sections of the brief a team may replace with its own text.
 OVERRIDABLE = ("teamwork", "principal", "contract", "continuity", "consistency",
                "verification", "accountability", "result_provenance",
-               "repeated_rejection")
+               "repeated_rejection", "threading")
 
 
 def team_overrides(team_dir: Path | str | None = None, scopes=None) -> dict[str, str]:
@@ -524,6 +540,7 @@ def brief(
     over = team_overrides(team_dir=team_dir, scopes=scopes)
     sections = [("principal" if is_principal else "teamwork",
                  PRINCIPAL if is_principal else TEAMWORK),
+                ("threading", THREADING),
                 ("contract", CONTRACT), ("tasks", TASK_TREE), ("continuity", CONTINUITY),
                 ("consistency", CONSISTENCY), ("verification", VERIFICATION),
                 ("result_provenance", RESULT_PROVENANCE),

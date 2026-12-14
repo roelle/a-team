@@ -28,16 +28,25 @@ def _brief(agent="coder", principal=False):
     return persona.brief(agent, agents, principal=principal)
 
 
-# --- G1: a result names the commit and command it measured ------------------
+# --- G1: a result names the commit, command and environment it measured -----
 
 def test_the_brief_says_a_result_names_its_commit_and_command():
     text = _brief()
-    assert "states the commit it ran against and the exact command" in text
+    assert "records the commit it" in text
+    assert "the exact command" in text
 
 
-def test_the_brief_says_a_result_on_a_moved_target_is_stale():
+def test_the_brief_says_a_result_names_the_relevant_environment():
+    """The audit's evidence was an empty-vs-unset-key split: 10 vs 2 failures."""
     text = _brief()
-    assert "the result is stale" in text
+    assert "relevant non-secret environment" in text
+    assert "env -u GEMINI_API_KEY" in text
+
+
+def test_the_brief_allows_a_pinned_baseline_but_stales_a_moved_target():
+    text = _brief()
+    assert "pinned baseline" in text
+    assert "is stale" in text
     assert "re-run it" in text
 
 
@@ -79,18 +88,30 @@ def test_the_brief_says_a_mis_landed_post_gets_one_correction_not_a_repost():
     assert "never post it again" in text
 
 
+def test_a_principal_gets_the_threading_rule_too():
+    """The audit's principal incident was a manager answering by DM, not thread.
+
+    TEAMWORK and PRINCIPAL are alternatives, so a threading rule that lived only
+    in TEAMWORK was invisible to a principal. It is its own section now.
+    """
+    text = _brief(agent="manager", principal=True)
+    assert "Reply where you were asked" in text
+    assert "never post it again" in text
+
+
 # --- the new sections are part of the brief's contract ----------------------
 
 def test_the_new_sections_are_overridable():
     """A team may replace any section of the brief with its own text."""
     assert "result_provenance" in persona.OVERRIDABLE
     assert "repeated_rejection" in persona.OVERRIDABLE
+    assert "threading" in persona.OVERRIDABLE
 
 
 def test_a_principal_gets_the_new_sections_too():
     """The rules are not teammate-only: the gate measures and reports as well."""
     text = _brief(agent="manager", principal=True)
-    assert "states the commit it ran against and the exact command" in text
+    assert "records the commit it" in text
     assert "second rejection on the same axis is a signal" in text
 
 
@@ -103,7 +124,7 @@ def test_a_team_can_override_the_new_sections(tmp_path):
     text = persona.brief("coder", [{"name": "coder", "role": "implements"}],
                          team_dir=team)
     assert "## Our own rule" in text
-    assert "states the commit it ran against and the exact command" not in text
+    assert "records the commit it" not in text
 
 
 if __name__ == "__main__":
