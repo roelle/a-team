@@ -378,15 +378,7 @@ class CommandJudge:
         if r.returncode:
             tail = (r.stderr or r.stdout).strip().splitlines()[-1:] or ["no output"]
             raise RuntimeError(f"judge command exited {r.returncode}: {tail[0][:200]}")
-        out = r.stdout.strip()
-        if out.count("```") >= 2:                 # the last fenced block
-            out = out.rsplit("```", 2)[1].split("\n", 1)[-1].strip()
-        for text in (out, *reversed(out.splitlines())):
-            try:
-                return _as_object(json.loads(text))
-            except ValueError:
-                continue
-        raise RuntimeError(f"judge command printed no JSON: {out[-200:]!r}")
+        return _parse_json(r.stdout, "judge command")
 
 
 #: The key variable the Gemini backend falls back to. An OpenAI-compatible
@@ -439,8 +431,7 @@ class OpenAICompatible:
                      "Authorization": f"Bearer {self.key}"})
         with urllib.request.urlopen(req, timeout=self.cfg.get("timeout", 20)) as r:
             doc = json.loads(r.read())
-        text = doc["choices"][0]["message"]["content"]
-        return _as_object(json.loads(text))
+        return _parse_json(doc["choices"][0]["message"]["content"] or "", "the judge")
 
 
 class _Pair:
@@ -486,6 +477,21 @@ def backend_for(cfg: dict):
     else:
         judge = AgyJudge(cfg)
     return _Pair(api if api.available else None, judge)
+
+
+def _parse_json(out: str, who: str) -> dict:
+    """The JSON in a model's answer: the whole of it, the last fenced block,
+    or the last line that parses. Some models fence it whatever the request
+    said."""
+    out = out.strip()
+    if out.count("```") >= 2:                 # the last fenced block
+        out = out.rsplit("```", 2)[1].split("\n", 1)[-1].strip()
+    for text in (out, *reversed(out.splitlines())):
+        try:
+            return _as_object(json.loads(text))
+        except ValueError:
+            continue
+    raise RuntimeError(f"{who} printed no JSON: {out[-200:]!r}")
 
 
 def _as_object(ans) -> dict:

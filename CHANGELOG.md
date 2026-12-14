@@ -7,6 +7,11 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.31.0] - 2026-12-14
+
+Both changes are theseus's: found, built, reviewed by its qa and run on the
+full suite by its syseng before Claude merged them.
+
 ### Added
 - **An OpenAI-compatible recall judge.** `"judge_via": "openai"` under
   `memory_recall` judges through any endpoint that speaks OpenAI's
@@ -18,7 +23,8 @@ the README for what counts as the public surface.
   `memory_triggers.judge` and `principle_judge`, which route through
   `recall.backend_for`. It never inherits the Gemini key variable: a roster
   that does not name its own `key_env` is off, rather than answering against
-  the wrong provider's secret.
+  the wrong provider's secret. Like the command judge, it reads an answer a
+  model wrapped in a fenced block (added in review).
 
 ### Fixed
 - **An escalation the manager never answered now reaches the operator.**
@@ -1963,7 +1969,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.30.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.31.0...HEAD
+[4.31.0]: https://github.com/roelle/a-team/compare/v4.30.0...v4.31.0
 [4.30.0]: https://github.com/roelle/a-team/compare/v4.29.0...v4.30.0
 [4.29.0]: https://github.com/roelle/a-team/compare/v4.28.0...v4.29.0
 [4.28.0]: https://github.com/roelle/a-team/compare/v4.27.0...v4.28.0

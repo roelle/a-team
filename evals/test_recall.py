@@ -457,6 +457,16 @@ def openai_cfg(server, **kw):
             "judge": "some/model", "key_env": "TEAM_JUDGE_KEY", **kw}
 
 
+def test_the_openai_judge_reads_an_answer_wrapped_in_a_fenced_block(team, monkeypatch):
+    """Some models fence their JSON whatever response_format says."""
+    srv = FakeOpenAI(reply='Here you go:\n```json\n{"apply": ["stats-ab"]}\n```')
+    try:
+        monkeypatch.setenv("TEAM_JUDGE_KEY", "secret-token")
+        assert recall.backend_for(openai_cfg(srv)).judge.ask("pick") == {"apply": ["stats-ab"]}
+    finally:
+        srv.close()
+
+
 def test_the_openai_judge_answers_over_an_openai_compatible_endpoint(team, monkeypatch):
     srv = FakeOpenAI(reply='{"apply": ["stats-ab"]}')
     try:
