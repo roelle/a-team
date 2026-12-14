@@ -70,6 +70,30 @@ from . import triggers
 from .runner import Runner, capacity_note, with_retry
 
 SERVERS = ("memory", "bus", "tasks", "self")
+
+#: A handover (runner config "handover": {"at": tokens, "hard": tokens}).
+#: Every step of a turn re-reads the whole conversation, so its cost grows
+#: with the context: a coder's conversation that ran from 24k to 225k tokens
+#: over 401 calls cost $12, 95% of it re-reading. Past "at", the agent is
+#: told to reach a clean point and end its turn; once the turn ends it writes
+#: a handover, the conversation is retired, and its next turn starts fresh
+#: from the handover. Past "hard" the turn is cut where it stands, handed
+#: over the same way, and its mail goes back for the fresh conversation.
+HANDOVER_DIR = "handovers"
+SOFT_NOTE = ("[a-team] Your conversation holds {used:,} tokens, and every step re-reads all "
+             "of it. Finish the step you are on, leave the work where someone could pick it "
+             "up (commit it, or note where it stands), and end your turn with a short reply. "
+             "You will then write a handover and carry on in a fresh conversation.")
+HANDOVER_PROMPT = """Your conversation has grown long, so you will continue this work in a fresh one. Everything above is about to be cleared. If you learned something worth keeping beyond this task, save it with save_memory first. Then write the handover your next self will start from: it will see only this note, your memories, the team's tools, and the same files.
+
+Say, briefly and concretely:
+- the goal you are working toward and who asked for it
+- where things stand: what is done (with branch, commit, file paths), what is half done
+- what you were about to do next, and the exact command or file
+- facts you found that cost effort to learn: errors and their causes, test names, ids of tasks, messages and threads you must answer in
+- anything you promised someone
+
+Reply with the handover itself: no preamble, no advice for others. Plain text or short lists, as long as it needs to be and no longer."""
 PROTOCOL_VERSION = 1
 
 #: Harnesses by name. Only OpenCode has been run against this runner; the
@@ -181,6 +205,9 @@ class AcpRunner(Runner):
         self.extra_env = {**(preset.get("env") or {}), **(self.config.get("env") or {})}
         self.model = self.config.get("model")
         self.timeout = self.config.get("timeout", cfg.TURN_TIMEOUT_S)
+        h = self.config.get("handover")
+        self.handover = ({"at": int(h.get("at") or 100_000), "hard": int(h.get("hard") or 0)}
+                         if isinstance(h, dict) and h.get("at") is not None else None)
         self.label = self.preset_name if not self.config.get("command") else "acp"
         self.scopes = scope.load()
         self._live: dict[str, threading.Event] = {}
@@ -286,6 +313,75 @@ class AcpRunner(Runner):
                              sort_keys=True)
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
+    def _watch(self, agent: str, state: dict, used) -> None:
+        """Past "at", note that a handover is due and tell the agent; past
+        "hard", cut the turn."""
+        h = self.handover
+        if not h or not isinstance(used, int) or state.get("writing_handover"):
+            return
+        # A conversation that began this turn starts at the size of the brief,
+        # the handover and the mail; it has to grow before handing over again,
+        # or one that starts past "at" hands over on every turn.
+        base = state.setdefault("base", used) if state.get("fresh") else 0
+        if used >= h["at"] and used >= 2 * base and not state.get("handover_due"):
+            state["handover_due"] = used
+            turn = steer.turn_of(self.team_dir, agent)
+            if turn:
+                steer.leave_note(self.team_dir, agent, turn.get("ts"), SOFT_NOTE.format(used=used))
+        if h["hard"] and used >= h["hard"] and not state.get("cut"):
+            state["handover_due"] = max(used, state.get("handover_due") or 0)
+            state["cut"] = True
+
+    def _write_handover(self, conn, agent, state, conv, cwd, usage) -> str:
+        """Ask the agent, in its own conversation, for its handover. The
+        context is already cached there, so this is one cheap step."""
+        state["writing_handover"] = True
+        got: list[str] = []
+        rid = conn.send("session/prompt", {"sessionId": conv,
+                                           "prompt": [{"type": "text", "text": HANDOVER_PROMPT}]})
+        until = time.monotonic() + 300
+        while time.monotonic() < until:
+            try:
+                m = conn.next(0.5)
+            except queue.Empty:
+                continue
+            if m is None or (m.get("id") == rid and "method" not in m):
+                break
+            if "id" in m and m.get("method"):
+                self._answer(conn, agent, state, m, cwd)
+                continue
+            u = (m.get("params") or {}).get("update") or {}
+            kind = u.get("sessionUpdate")
+            if kind == "agent_message_chunk" and (u.get("content") or {}).get("type") == "text":
+                got.append(u["content"].get("text") or "")
+            elif kind == "usage_update":            # so its cost is counted with the turn
+                cost = u.get("cost") or {}
+                if cost.get("amount") is not None and cost.get("currency", "USD") == "USD":
+                    usage["cost"] = cost["amount"]
+        return "".join(got).strip()
+
+    def _hand_over(self, agent: str, conv: str, state: dict) -> bool:
+        """Keep the handover for the agent's next conversation and retire
+        this one. False, retiring nothing, when no handover was written and
+        the turn was not cut: the next turn will try again."""
+        text, used = (state.get("handover") or "").strip(), state["handover_due"]
+        if not text and not state.get("cut"):
+            return False
+        if text:
+            d = Path(self.team_dir) / HANDOVER_DIR
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{agent}.json").write_text(json.dumps({
+                "ts": time.strftime("%Y-%m-%d %H:%M:%S"), "conversation": conv, "used": used,
+                "text": text}), encoding="utf-8")
+        self._retire(agent, conv, f"conversation {conv} reached {used:,} tokens; "
+                                  + ("handed over" if text else "cut with no handover written"))
+        try:
+            self.observer.record_event("handover", agent=agent, conversation=conv, used=used,
+                                       chars=len(text), cut=bool(state.get("cut")))
+        except Exception:
+            pass
+        return bool(text)
+
     def _retire(self, agent: str, conv: str, why: str) -> None:
         print(f"    {agent}: {why}", flush=True)
         self.reset(agent)
@@ -378,19 +474,27 @@ class AcpRunner(Runner):
                 # Bound before the work is delivered (Runner.wake).
                 self.remember_conversation(agent, conv)
                 _mount_matches(self.team_dir, conv, sig)
-            state["session"] = conv
+            state["session"], state["fresh"] = conv, fresh
             err = self._set_model(conn, conv, res, model, deadline, on_message)
             if err:
                 return err
             text = message
             if fresh:
+                ho = _handover_for(self.team_dir, agent)
+                if ho:
+                    # Given once, to the conversation it starts; kept as
+                    # <agent>.used.json for the record.
+                    _handover_used(self.team_dir, agent, ho)
+                    message = (f"[Handover from your previous conversation, which reached "
+                               f"{ho.get('used') or 0:,} tokens]\n{ho['text']}\n\n---\n\n" + message)
                 text = (persona.brief(agent, agents, self.scopes.shared_dir())
                         + "\n\n---\n\n" + message)
             rid = conn.send("session/prompt", {"sessionId": conv,
                                                "prompt": [{"type": "text", "text": text}]})
             result, cancelled = None, False
             while result is None:
-                if (cancel.is_set() or time.monotonic() > deadline) and not cancelled:
+                if (cancel.is_set() or time.monotonic() > deadline or state.get("cut")) \
+                        and not cancelled:
                     cancelled = True
                     conn.send("session/cancel", {"sessionId": conv}, notify=True)
                     deadline = time.monotonic() + 30
@@ -410,6 +514,8 @@ class AcpRunner(Runner):
                     result = m.get("result") or {}
                 else:
                     on_message(m)
+            if state.get("handover_due") and not cancel.is_set():
+                state["handover"] = self._write_handover(conn, agent, state, conv, cwd, usage)
         except AcpError as e:
             return f"[error: {self.label}: {e}]"
         except RuntimeError as e:
@@ -424,6 +530,13 @@ class AcpRunner(Runner):
         self._record(agent, conv, model, t0, usage)
         if cancel.is_set():
             return "[error: turn cancelled]"
+        handed = self._hand_over(agent, conv, state) if state.get("handover_due") else False
+        if state.get("cut"):
+            # Not a word with_retry waits out: the mail goes back, and the
+            # next turn picks it up in the fresh conversation.
+            return (f"[error: {self.label}: the conversation reached {state['handover_due']:,} "
+                    f"tokens, so this turn was cut" + (" and handed over; the next turn carries on "
+                    "in a new conversation]" if handed else "]"))
         if result is None or stop == "cancelled":
             # Not the word with_retry waits out: this turn had its time,
             # unless it spent it being refused for capacity.
@@ -513,6 +626,7 @@ class AcpRunner(Runner):
                 self._finished(agent, state, c, u)
         elif kind == "usage_update":
             usage["used"] = u.get("used")
+            self._watch(agent, state, usage["used"])
             cost = u.get("cost") or {}
             if cost.get("amount") is not None and cost.get("currency", "USD") == "USD":
                 usage["cost"] = cost["amount"]
@@ -606,6 +720,24 @@ def _model_option(res: dict) -> dict | None:
     return None
 
 
+def _handover_for(team_dir, agent: str) -> dict | None:
+    """The handover waiting for the agent's next conversation, if any."""
+    try:
+        doc = json.loads((Path(team_dir) / HANDOVER_DIR / f"{agent}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and doc.get("text") else None
+
+
+def _handover_used(team_dir, agent: str, ho: dict) -> None:
+    """The handover has been given to the conversation it starts."""
+    d = Path(team_dir) / HANDOVER_DIR
+    try:
+        (d / f"{agent}.json").replace(d / f"{agent}.used.json")
+    except OSError:
+        pass
+
+
 def _mount_matches(team_dir, conv: str, sig: str) -> bool:
     """Whether `conv` was opened with this signature (kept in
     <team_dir>/acp_mounts.json). One opened before signatures were kept is
@@ -666,8 +798,18 @@ def _version() -> str:
 def main(argv=None) -> int:
     """`python -m ateam.runner_acp check`: the policy, for a harness plugin.
     Reads {"agent", "tool", "args", "cwd"} on stdin; exits 2 with the refusal
-    on stdout, or 0."""
+    on stdout, or 0. `... notes`: the notes due to the agent now, if any."""
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["notes"]:
+        # After each call: what the agent should see now (ateam.steer), once.
+        # Team tools already carry these; this reaches an agent working in
+        # bash and files for many steps.
+        agent, team_dir = os.environ.get("ATEAM_AGENT"), os.environ.get("ATEAM_TEAM_DIR")
+        if agent and team_dir:
+            text = steer.take_notes(team_dir, agent)
+            if text:
+                print(text)
+        return 0
     if argv[:1] != ["check"]:
         print(__doc__.split("\n\n")[0])
         return 1

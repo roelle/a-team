@@ -7,6 +7,46 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.33.0] - 2026-12-14
+
+### Added
+- **A long OpenCode conversation can be handed over** (runner config
+  `"handover": {"at": tokens, "hard": tokens}`, off by default). Every
+  step of a turn re-reads the whole conversation, so its cost grows with
+  it. On the maintainers' own team, a coder's conversation ran from 24k to
+  225k tokens over 401 calls and cost $12.31, 95% of it re-reading cached
+  context. Past `at`, the agent is told at its next step to reach a clean
+  point and end its turn. When the turn ends, it is asked in the same
+  conversation (one cheap, cached step) to save anything worth keeping and
+  write a handover. The conversation is then retired, and the next turn
+  starts fresh with the handover ahead of its mail. Past `hard`, the turn
+  is cut where it stands, handed over the same way, and its mail goes back.
+  A conversation begun this turn hands over only once it has doubled, so
+  one that starts large does not hand over every turn (found live). Each
+  handover is a `handover` event; the text is kept in
+  `handovers/<agent>.json` until delivered.
+  Measured offline before shipping: `bench/handover/handover_eval.py` cuts
+  real conversations at 100k tokens, writes a handover from the part before
+  the cut, and has a judge from another vendor rate whether the agent could
+  have carried on the way it did. It also reports how many of the files,
+  branches, commits and ids used after the cut the handover names. On 11
+  conversations, the agent's own model writing it (what this release does) scored 4.18 of 5, and
+  gemini-3.8-flash summarizing the transcript 4.27, against 2.18 with no
+  handover, 3.82 for the last steps verbatim, and 3.09 for a list of the
+  facts alone, which named 92% of what was used later and still scored
+  lowest of the written notes. A model-written handover named about half
+  of those facts. DeepSeek flash as the summarizer returned nothing on 3
+  of 11. With 11 conversations, own-model and gemini are within noise, so
+  the agent writes its own: in its conversation the context is cached.
+  Live on OpenCode (DeepSeek flash): the conversation after a handover
+  answered from it alone, reading no file.
+- **OpenCode agents get a-team's notes after every tool call**, not only
+  after a team tool: new mail, a repeated call, a handover due. The plugin's
+  `tool.execute.after` hook adds them to the result of the call just made,
+  through `python -m ateam.runner_acp notes`. Before, an agent working in
+  bash and files for many steps saw none. Verified live: a note left for a
+  turn reached the model at the end of its first bash result.
+
 ## [4.32.0] - 2026-12-14
 
 ### Changed
@@ -1985,7 +2025,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.32.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.33.0...HEAD
+[4.33.0]: https://github.com/roelle/a-team/compare/v4.32.0...v4.33.0
 [4.32.0]: https://github.com/roelle/a-team/compare/v4.31.0...v4.32.0
 [4.31.0]: https://github.com/roelle/a-team/compare/v4.30.0...v4.31.0
 [4.30.0]: https://github.com/roelle/a-team/compare/v4.29.0...v4.30.0

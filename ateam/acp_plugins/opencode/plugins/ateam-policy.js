@@ -1,4 +1,5 @@
-// The team's policy on every OpenCode tool call, before it runs.
+// The team's policy on every OpenCode tool call, before it runs, and the
+// team's notes after it.
 //
 // a-team starts `opencode acp` with OPENCODE_CONFIG_DIR pointing at the
 // directory above this one, so OpenCode loads this plugin beside whatever the
@@ -22,6 +23,19 @@ export const AteamPolicy = async () => ({
       env: process.env, encoding: "utf8", timeout: 30000,
     })
     if (r.status === 2) throw new Error((r.stdout || "").trim() || "[refused by the team's policy]")
+  },
+  // What reaches the agent between steps (new mail, a repeated call, a
+  // handover due): added to the result of the call it just made. Without
+  // this, a note waited for the agent's next team tool call, and an agent
+  // working in bash and files for many steps saw none.
+  "tool.execute.after": async (input, output) => {
+    const python = process.env.ATEAM_PYTHON_BIN
+    if (!process.env.ATEAM_AGENT || !python || !output) return
+    const r = spawnSync(python, ["-m", "ateam.runner_acp", "notes"], {
+      env: process.env, encoding: "utf8", timeout: 15000,
+    })
+    const note = (r.stdout || "").trim()
+    if (r.status === 0 && note) output.output = `${output.output ?? ""}\n\n${note}`
   },
   // Keys that run agents stay out of the commands agents run.
   "shell.env": async (input, output) => {

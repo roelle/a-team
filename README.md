@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.32.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.33.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.32.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.33.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -786,6 +786,35 @@ carries the agent's brief, because ACP has no system prompt.
   (OpenCode does); account limits are not reported over ACP.
 - **Model fallback works.** A 429 from the harness moves the agent to the
   next of its `fallback_models`, as on the Claude and Codex runners.
+- **A long conversation can be handed over.** Every step of a turn re-reads
+  the whole conversation, so a step's cost grows with it: one coder's
+  conversation ran from 24k to 225k tokens over 401 calls and cost $12, 95%
+  of it re-reading cached context. With `"handover": {"at": 100000,
+  "hard": 160000}` in the runner config, a conversation past `at` tokens is
+  handed over:
+  1. The agent is told, at its next step, to reach a clean point and end
+     its turn.
+  2. When the turn ends, the agent is asked, in the same conversation (its
+     context is cached, so this is one cheap step), to save anything worth
+     keeping with `save_memory` and write a handover: the goal, what is
+     done and where (branch, commit, files), the next step, hard-won facts,
+     ids it must answer, and promises.
+  3. The conversation is retired, and the agent's next turn starts a fresh
+     one with the handover ahead of its mail. The handover is kept in
+     `handovers/<agent>.json` until delivered, then as
+     `<agent>.used.json`.
+
+  Past `hard`, the turn is cut where it stands and handed over the same
+  way, and its mail goes back for the fresh conversation. A conversation
+  that began this turn hands over only once it has doubled, so one that
+  starts large does not hand over on every turn. Each handover is a
+  `handover` event. It is off by default. On 11 real conversations from
+  the maintainers' own team, cut at 100k tokens, a handover written this
+  way scored 4.18 of 5 against 2.18 for none, rated by a judge from another
+  vendor on whether the agent could have carried on the way it did
+  (`bench/handover/handover_eval.py`; a cheaper model summarizing the
+  transcript scored 4.27, within noise). Live on OpenCode, the next conversation
+  answered from the handover alone, reading no file.
 
 **A second review from another vendor's model.** A reviewer on the same model
 as the author shares its blind spots. So, when a team asks for it, every
@@ -963,7 +992,8 @@ session with the plugin installed is left alone. How a note gets there depends o
 | agy CLI | The plugin's `hooks.json`, before each model call |
 | Claude | The runner's tool hook, after each tool call |
 | Antigravity SDK | That SDK's post-tool hook can only look, so a person's mail or a repeat of 5 or more refuses one call and says why. Anything else waits for the next team tool result. |
-| OpenCode and other ACP harnesses | The end of the next team tool result; the runner counts calls itself. |
+| OpenCode | The end of the result of the call it just made, through the a-team plugin's `tool.execute.after` hook; the runner counts calls itself. |
+| Other ACP harnesses | The end of the next team tool result; the runner counts calls itself. |
 | Any other host | The end of the next team tool result. Point the host's hooks at `python -m ateam.hook_step` if it has them: `tool` after a tool call, which also puts the call on the record, and `model` before a model call. |
 
 Each note is recorded as a `steer` event in `events.jsonl`.
@@ -2493,7 +2523,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.32.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.33.0"
 python -m ateam.supervisor --version
 ```
 

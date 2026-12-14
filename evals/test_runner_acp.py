@@ -199,5 +199,53 @@ def test_a_turn_whose_team_tools_were_missing_fails_and_the_next_starts_fresh(te
     assert methods(team).count("session/new") == 2
 
 
+# --- a handover when the conversation grows long ---------------------------------------------
+# Every step re-reads the whole conversation: a coder's ran from 24k to 225k
+# tokens over 401 calls and cost $12, 95% of it re-reading.
+
+def test_past_the_limit_the_agent_hands_over_and_carries_on_fresh(team):
+    r = runner(handover={"at": 50_000})
+    assert "heard" in r.wake("coder", "first context:20000")
+    assert not (team / "handovers").exists()
+    out = r.wake("coder", "second context:60000")
+    assert "heard" in out                                   # the turn's own reply
+    assert prompts(team)[-1].startswith("Your conversation has grown long")
+    assert r.conversation_id("coder") is None               # retired
+    ho = json.loads((team / "handovers" / "coder.json").read_text())
+    assert ho["used"] == 60000 and ho["text"].startswith("HANDOVER: on branch feat-1")
+    r.wake("coder", "third")
+    first = prompts(team)[-1]
+    assert "Handover from your previous conversation, which reached 60,000 tokens" in first
+    assert "HANDOVER: on branch feat-1" in first and first.rstrip().endswith("third")
+    assert not (team / "handovers" / "coder.json").exists()   # given once
+    assert methods(team).count("session/new") == 2
+    assert [e["used"] for e in events(team, "handover")] == [60000]
+
+
+def test_past_the_hard_limit_the_turn_is_cut_handed_over_and_its_mail_goes_back(team):
+    r = runner(handover={"at": 50_000, "hard": 80_000}, timeout=5)
+    out = r.wake("coder", "big job context:90000 wait-for-cancel")
+    assert out.startswith("[error:") and "cut and handed over" in out
+    assert not runner_lib.is_retryable(out) and not runner_lib.is_capacity(out)
+    assert "session/cancel" in methods(team)
+    assert r.conversation_id("coder") is None
+    assert (team / "handovers" / "coder.json").exists()
+    assert events(team, "handover")[-1]["cut"] is True
+
+
+def test_a_conversation_that_starts_past_the_limit_does_not_hand_over_at_once(team):
+    r = runner(handover={"at": 50_000})
+    r.wake("coder", "a huge first message context:60000")
+    assert not (team / "handovers").exists() and r.conversation_id("coder") == "ses_1"
+
+
+def test_without_handover_configured_a_long_conversation_carries_on(team):
+    r = runner()
+    r.wake("coder", "first context:500000")
+    r.wake("coder", "second")
+    assert methods(team).count("session/new") == 1
+    assert not any(p.startswith("Your conversation has grown long") for p in prompts(team))
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, *sys.argv[1:]]))

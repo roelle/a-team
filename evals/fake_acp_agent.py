@@ -10,6 +10,9 @@ A prompt is acted on by words in it:
     "team-tool"        reports a call to ateam_bus_send_to_teammate
     "unavailable"      reports a failed team-tool call (tool unavailable)
     "fail429"          answers the prompt with a 429 error (on model FAKE_ACP_FULL)
+    "context:<N>"      reports N tokens of context in use
+    "wait-for-cancel"  after that, waits for session/cancel and ends cancelled
+    "write the handover"   answers with a handover note
 Anything else is echoed back. Every turn reports usage and a running cost.
 """
 import json
@@ -97,6 +100,11 @@ def main():
                                         "message": "429 Too Many Requests: rate limit for " + s["model"]}})
                 continue
             reply = f"[{s['model']}] heard: {text[-80:]}"
+            if "write the handover" in text.lower():
+                reply = "HANDOVER: on branch feat-1; next, run the suite and answer qa in thread abc123"
+            used = 1000 * (s["turns"] + 1)
+            if "context:" in text:
+                used = int(text.split("context:", 1)[1].split()[0])
             if "run: " in text:
                 cmd = text.split("run: ", 1)[1].splitlines()[0].strip()
                 call = {"toolCallId": "t1", "title": "bash", "kind": "execute", "status": "pending",
@@ -136,8 +144,17 @@ def main():
             s["cost"] = round(s["cost"] + 0.01, 6)
             save(st)
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}})
-            update(sid, {"sessionUpdate": "usage_update", "used": 1000 * s["turns"], "size": 100000,
+            update(sid, {"sessionUpdate": "usage_update", "used": used, "size": 1000000,
                          "cost": {"amount": s["cost"], "currency": "USD"}})
+            if "wait-for-cancel" in text:
+                for line in sys.stdin:                  # until the client cancels
+                    c = json.loads(line)
+                    st["log"].append({"method": c.get("method"), "params": c.get("params") or {}})
+                    save(st)
+                    if c.get("method") == "session/cancel":
+                        break
+                out({"id": i, "result": {"stopReason": "cancelled"}})
+                continue
             out({"id": i, "result": {"stopReason": "end_turn", "usage": {
                 "inputTokens": 100, "outputTokens": 10, "totalTokens": 610, "cachedReadTokens": 500}}})
         elif i is not None:
