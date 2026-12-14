@@ -530,9 +530,10 @@ class AcpRunner(Runner):
         failed = u.get("status") == "failed"
         is_team = c.get("original", c["tool"]).startswith("ateam_")
         if failed and "unavailable" in out.lower() and is_team:
-            state.setdefault("unavailable_team_tools", []).append(c["tool"])
-            print(f"    {agent}: team tool {c['tool']} is unavailable"
-                  f" — the session lacks team MCP servers", flush=True)
+            if c["tool"] not in state.setdefault("unavailable_team_tools", []):
+                state["unavailable_team_tools"].append(c["tool"])
+                print(f"    {agent}: team tool {c['tool']} is unavailable"
+                      f" — the session lacks team MCP servers", flush=True)
             print(f"    {agent}: team tool {c['tool']} is unavailable"
                   f" — the session lacks team MCP servers", flush=True)
         try:
