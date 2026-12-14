@@ -342,14 +342,15 @@ class AcpRunner(Runner):
             mount_ok = self._check_mount(agent, cwd, servers) if conv else False
             if conv and not mount_ok:
                 if self.mount_signature(agent) is None:
-                    msg = (f"    {agent}: session {conv} was created before mount"
-                           f" signatures, retiring it and starting a new one")
+                    notice = (f"[session {conv} was created before mount signatures,"
+                              f" retired — starting a new one]")
                 else:
-                    msg = (f"    {agent}: workspace or server config changed since"
-                           f" session {conv} was created, retiring it and starting a new one")
-                print(msg, flush=True)
+                    notice = (f"[workspace or server config changed since session {conv}"
+                              f" was created, retired — starting a new one]")
+                print(f"    {agent}: {notice}", flush=True)
                 self.reset(agent)
                 conv = None
+                message = f"{notice}\n\n{message}"
             elif conv:
                 try:
                     if "resume" in session_caps:
