@@ -287,6 +287,70 @@ def test_a_failure_notice_goes_when_the_agent_recovers(team):
     assert kinds(team) == []
 
 
+def test_a_failure_notice_reaches_the_operator_though_sent_to_a_manager(team):
+    """Reported: the supervisor escalates a failing agent to the manager
+    agent (supervisor._escalate), so the notice is addressed to a manager,
+    not the operator. needs_you only listed messages addressed to the
+    operator, so an escalation the manager never answered surfaced nowhere a
+    person reads -- invisible for the whole outage."""
+    (team / "roster.json").write_text(json.dumps({
+        "operator": {"name": "matt", "handles": ["mattr"]},
+        "agents": [{"name": "coder", "role": "builds"},
+                   {"name": "tpm", "role": "manages", "is_principal": True}]}))
+    bus = load_transport("supervisor")
+    bus.send_kind("tpm", "coder has failed 3 turns in a row.", kind="blocker", failing="coder")
+    bus.close()
+    (row,) = Record(team).needs_you()
+    assert row["kind"] == "blocker" and row["from"] == "supervisor"
+    assert row["content"] == "coder has failed 3 turns in a row."
+    event(team, "failure", "coder")
+    assert kinds(team) == ["blocker"], "still failing, still waiting on a person"
+    event(team, "turn", "coder")
+    assert kinds(team) == [], "the failing agent working clears the notice"
+
+
+def test_a_manager_answer_does_not_hide_a_still_failing_agent(team):
+    """The escalation is a notice, not a question: the manager replying does
+    not by itself mean the failing agent is working again."""
+    (team / "roster.json").write_text(json.dumps({
+        "operator": {"name": "matt", "handles": ["mattr"]},
+        "agents": [{"name": "coder", "role": "builds"},
+                   {"name": "tpm", "role": "manages", "is_principal": True}]}))
+    bus = load_transport("supervisor")
+    bus.send_kind("tpm", "coder has failed 3 turns in a row.", kind="blocker", failing="coder")
+    bus.close()
+    send("tpm", "supervisor", "On it.")
+    assert kinds(team) == ["blocker"]
+
+
+def test_an_ordinary_message_carrying_failing_does_not_surface(team):
+    """Only the supervisor's failure blocker surfaces regardless of addressee.
+    A message an agent sends that merely carries a "failing" field is still
+    the agent's own, and waits on whoever it was addressed to."""
+    (team / "roster.json").write_text(json.dumps({
+        "operator": {"name": "matt", "handles": ["mattr"]},
+        "agents": [{"name": "coder", "role": "builds"},
+                   {"name": "tpm", "role": "manages", "is_principal": True}]}))
+    send("coder", "tpm", "Is the build broken?", kind="question", failing="missing")
+    assert kinds(team) == []
+    send("coder", "user", "Which branch should I cut?", kind="question", failing="missing")
+    assert kinds(team) == ["question"]
+
+
+def test_a_supervisor_question_carrying_failing_does_not_surface(team):
+    """The escalation is always a blocker; a supervisor *question* that
+    happens to carry a "failing" field is not it, and waits on its addressee
+    like any other message."""
+    (team / "roster.json").write_text(json.dumps({
+        "operator": {"name": "matt", "handles": ["mattr"]},
+        "agents": [{"name": "coder", "role": "builds"},
+                   {"name": "tpm", "role": "manages", "is_principal": True}]}))
+    bus = load_transport("supervisor")
+    bus.send_kind("tpm", "Saw a failure; is it expected?", kind="question", failing="missing")
+    bus.close()
+    assert kinds(team) == []
+
+
 def test_rows_from_both_clocks_sort_together(team):
     tl.create(team, "", "mine", owner="user", created_by="coder")
     send("coder", "user", "Which?", kind="question")

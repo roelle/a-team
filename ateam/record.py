@@ -650,8 +650,13 @@ class Record:
         same conversation used to, so a question could leave the list
         unanswered and unseen.
 
-        A notice that an agent is failing (its "failing" field) clears once
-        that agent's turn works.
+        A notice that an agent is failing (its "failing" field), a blocker
+        from the supervisor, clears once that agent's turn works, and counts
+        whoever it was addressed to: it is the supervisor telling a person
+        the team cannot work, so an escalation only ever sent to a manager
+        still reaches the operator. Any other message -- a question, or one
+        not from the supervisor -- that merely carries a "failing" field
+        counts only its addressee.
         """
         from . import tasks as tasks_lib
         rows = []
@@ -693,7 +698,19 @@ class Record:
                 if not found and m.get("thread") in asked:
                     answered.add(asked[m["thread"]])
             elif m.get("kind") in ("question", "blocker") and (
-                    m.get("to") in names or names & set(m.get("mentions") or [])):
+                    m.get("to") in names or names & set(m.get("mentions") or [])
+                    # A supervisor blocker that an agent is failing (its
+                    # "failing" field) is plumbing telling a person the team
+                    # cannot work, not one agent asking another. It surfaces
+                    # whoever it was sent to, because the agent it names may
+                    # be the very one who would have relayed it: sent only to
+                    # a manager, an unanswered escalation used to reach nobody
+                    # but the manager. Nothing else qualifies -- the
+                    # supervisor's escalation is always a blocker, so a
+                    # question carrying "failing" is still an agent's own and
+                    # waits on its addressee as usual.
+                    or (m.get("kind") == "blocker"
+                        and sender in PLUMBING_SENDERS and m.get("failing"))):
                 waiting.append((n, m, where))
                 still.setdefault((place, sender), []).append(n)
                 if m.get("id"):

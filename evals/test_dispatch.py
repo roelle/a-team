@@ -192,6 +192,46 @@ def test_repeated_failures_escalate_once(team, monkeypatch):
     assert escalations[0].kind == "blocker"
 
 
+def test_an_escalation_sent_to_the_manager_still_reaches_the_operator(team, monkeypatch):
+    """The escalation goes to the manager agent (tpm), not the operator, so
+    "Waiting on you" only listed it if it counted a notice addressed to
+    someone else. An escalation the manager never answered surfaced nowhere a
+    person reads: the failing agent's outage was invisible for its duration.
+    """
+    monkeypatch.setattr(config, "ESCALATE_AFTER_FAILURES", 3)
+    from ateam.record import Record
+    load_transport("user").send("coder", "go")
+    sup = Supervisor(AGENTS, Broken({}), quiet=True)
+    try:
+        for _ in range(6):
+            sup.step()
+    finally:
+        sup.close()
+    rows = Record(team).needs_you()
+    notice = next(r for r in rows if r["from"] == "supervisor")
+    assert notice["kind"] == "blocker" and "coder has failed 3 turns" in notice["content"]
+
+
+def test_an_escalation_reaches_the_operator_when_the_manager_is_failing_too(team, monkeypatch):
+    """Broken coder and a broken manager: the supervisor escalates coder to
+    the manager (tpm), which is itself failing every wake, so nothing the
+    manager does can relay it. The notice must still reach the operator
+    queue -- the failing agent's outage cannot depend on the manager working.
+    """
+    monkeypatch.setattr(config, "ESCALATE_AFTER_FAILURES", 3)
+    from ateam.record import Record
+    load_transport("user").send("coder", "go")
+    load_transport("user").send("tpm", "go")
+    sup = Supervisor(AGENTS, Broken({}), quiet=True)   # every wake fails
+    try:
+        for _ in range(10):
+            sup.step()
+    finally:
+        sup.close()
+    notices = [r for r in Record(team).needs_you() if r["from"] == "supervisor"]
+    assert any("coder has failed 3 turns" in r["content"] for r in notices), notices
+
+
 def test_an_episode_gives_up_on_a_wake_path_that_keeps_failing(team, capsys):
     """A one-shot run against a bad key or a missing binary: it retried with
     backoff until the hop budget, which with real backoff is hours."""

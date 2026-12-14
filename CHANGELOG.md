@@ -7,6 +7,18 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+### Fixed
+- **An escalation the manager never answered now reaches the operator.**
+  After a run of failed wakes the supervisor sends one `blocker` naming the
+  failing agent to the manager (or, with no manager, the operator). A notice
+  carrying a `failing` field is the supervisor telling a person the team
+  cannot work, not one agent asking another, but "Waiting on you"
+  (`Record.needs_you`) listed only question/blocker messages addressed to
+  the operator, so an escalation sent to a manager surfaced nowhere a person
+  reads — invisible for the whole outage, until the failing agent happened
+  to recover. Such a notice now counts whoever it was addressed to, and
+  clears the way it always did: once the failing agent's turn works.
+
 ## [4.30.0] - 2026-12-14
 
 ### Added
