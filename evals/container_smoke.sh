@@ -23,17 +23,18 @@ trap cleanup EXIT
 
 fail() { echo "FAIL: $*" >&2; "$ENGINE" logs "$NAME" >&2 || true; exit 1; }
 
-# The URL from the latest start, which carries a new token each time.
+# The token from the latest start, a new one each time. Since 4.37.0 it is
+# kept out of the log: the app writes it to a file only its user can read.
 token() {
     for _ in $(seq 60); do
-        t=$("$ENGINE" logs "$NAME" 2>&1 | grep -o 'token=[A-Za-z0-9_-]*' | tail -1 | cut -d= -f2 || true)
+        t=$("$ENGINE" exec "$NAME" cat /home/ateam/.config/a-team/token 2>/dev/null | tr -d '[:space:]' || true)
         if [ -n "$t" ] && [ "$t" != "${1:-}" ]; then
             echo "$t"
             return
         fi
         sleep 1
     done
-    fail "no URL printed within 60s"
+    fail "no token written within 60s"
 }
 
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
@@ -48,7 +49,8 @@ base="http://127.0.0.1:$PORT"
 for _ in $(seq 30); do [ "$(code "$base/" )" != 000 ] && break; sleep 1; done
 
 [ "$(code "$base/")" = 401 ] || fail "the page answered without a token"
-[ "$(code "$base/?token=$T")" = 200 ] || fail "the page did not open with the printed token"
+if "$ENGINE" logs "$NAME" 2>&1 | grep -qF "$T"; then fail "the token reached the container log"; fi
+[ "$(code "$base/?token=$T")" = 200 ] || fail "the page did not open with the token"
 [ "$(code -H "Host: evil.example:$PORT" "$base/?token=$T")" = 403 ] || fail "a foreign Host header was answered"
 setup=$(curl -s -H "X-Token: $T" "$base/api/setup")
 echo "$setup" | grep -q '"runtimes"' || fail "/api/setup did not list runtimes: $setup"
