@@ -396,41 +396,7 @@ def export_team(output_path: str | Path,
 
     # Agent memories
     if include_memory:
-        candidate_agents = list(agents)
-        # Also discover any agent folders under td / "agents" or td.parent / "agents"
-        for search_base in (td / "agents", td.parent / "agents"):
-            if search_base.is_dir():
-                for entry in search_base.iterdir():
-                    if entry.is_dir() and entry.name not in candidate_agents:
-                        candidate_agents.append(entry.name)
-
-        from . import scope
-        try:
-            current_scope = scope.load()
-        except Exception:
-            current_scope = None
-
-        for agent in candidate_agents:
-            agent_dir = None
-            if (td / "agents" / agent).is_dir():
-                agent_dir = td / "agents" / agent
-            elif (td.parent / "agents" / agent).is_dir():
-                agent_dir = td.parent / "agents" / agent
-            elif current_scope:
-                try:
-                    ws = current_scope.agent_workspace(agent)
-                    if ws.is_dir():
-                        agent_dir = ws
-                except Exception:
-                    pass
-
-            if agent_dir and agent_dir.is_dir():
-                for root, _, filenames in os.walk(agent_dir):
-                    for fn in filenames:
-                        fp = Path(root) / fn
-                        rel = fp.relative_to(agent_dir)
-                        arcname = f"agents/{agent}/{rel}"
-                        files_to_add[arcname] = fp
+        files_to_add.update(_agent_memory_files(td, agents))
 
     components = ["roster"]
     if (td / "NORMS.md").exists():
@@ -454,19 +420,7 @@ def export_team(output_path: str | Path,
         "file_count": len(files_to_add) + 1,
     }
 
-    tar_mode = "w:gz" if str(out_p).endswith(".gz") or str(out_p).endswith(".tgz") else "w"
-    with tarfile.open(out_p, tar_mode) as tar:
-        # Add manifest.json
-        manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
-        tarinfo = tarfile.TarInfo(name="manifest.json")
-        tarinfo.size = len(manifest_bytes)
-        tarinfo.mtime = int(time.time())
-        tarinfo.mode = 0o644
-        tar.addfile(tarinfo, io.BytesIO(manifest_bytes))
-
-        # Add all files sorted by arcname
-        for arcname, src_path in sorted(files_to_add.items()):
-            tar.add(src_path, arcname=arcname, recursive=False)
+    _write_bundle(out_p, files_to_add, manifest)
 
     return {
         "status": "ok",
@@ -477,6 +431,177 @@ def export_team(output_path: str | Path,
         "components": manifest.get("components", []),
         "manifest": manifest,
         "file_count": manifest["file_count"],
+    }
+
+
+def _write_bundle(out_p: Path, files_to_add: dict[str, Path], manifest: dict) -> None:
+    """Write `files_to_add` (arcname -> source) and `manifest.json` to a tar.
+
+    Shared by export_team and fork_team so a fork bundle is the same shape as
+    an export bundle, and import_team reads it without a second reader.
+    """
+    tar_mode = "w:gz" if str(out_p).endswith(".gz") or str(out_p).endswith(".tgz") else "w"
+    with tarfile.open(out_p, tar_mode) as tar:
+        manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
+        tarinfo = tarfile.TarInfo(name="manifest.json")
+        tarinfo.size = len(manifest_bytes)
+        tarinfo.mtime = int(time.time())
+        tarinfo.mode = 0o644
+        tar.addfile(tarinfo, io.BytesIO(manifest_bytes))
+
+        for arcname, src_path in sorted(files_to_add.items()):
+            tar.add(src_path, arcname=arcname, recursive=False)
+
+
+def _agent_memory_files(td: Path, agents: list[str],
+                        memory_only: bool = False) -> dict[str, Path]:
+    """The files of `agents`, as arcname -> source, the way export lays them
+    out (`agents/<name>/...`). Shared by export_team and fork_team.
+
+    With `memory_only=True`, only what is memory -- `MEMORY.md` and the files
+    under `memory/` -- is returned, and the running scope is never consulted:
+    a fork must be derived from the source team alone, not from whatever team
+    the process happens to be scoped to. An agent directory also holds things
+    that are not memory: its `inbox/` of undelivered messages, for one. A
+    fork must not carry those; export keeps its existing behaviour
+    (everything in the agent directory, and the legacy scope fallback).
+    """
+    out: dict[str, Path] = {}
+    candidate_agents = list(agents)
+    for search_base in (td / "agents", td.parent / "agents"):
+        if search_base.is_dir():
+            for entry in search_base.iterdir():
+                if entry.is_dir() and entry.name not in candidate_agents:
+                    candidate_agents.append(entry.name)
+
+    # The legacy fallback resolves an agent's durable directory from the
+    # *current* scope, which is not necessarily the team being read. For a
+    # fork that is a leak: forking team A while the process is scoped to team
+    # C would copy C's agents' memory into the new team. A fork is derived
+    # from the source team alone, so it never consults the running scope.
+    current_scope = None
+    if not memory_only:
+        from . import scope
+        try:
+            current_scope = scope.load()
+        except Exception:
+            current_scope = None
+
+    for agent in candidate_agents:
+        agent_dir = None
+        if (td / "agents" / agent).is_dir():
+            agent_dir = td / "agents" / agent
+        elif (td.parent / "agents" / agent).is_dir():
+            agent_dir = td.parent / "agents" / agent
+        elif current_scope:
+            try:
+                ws = current_scope.agent_workspace(agent)
+                if ws.is_dir():
+                    agent_dir = ws
+            except Exception:
+                pass
+
+        if agent_dir and agent_dir.is_dir():
+            for root, _, filenames in os.walk(agent_dir):
+                for fn in filenames:
+                    fp = Path(root) / fn
+                    rel = fp.relative_to(agent_dir)
+                    if memory_only and not _is_memory_rel(rel):
+                        continue
+                    out[f"agents/{agent}/{rel}"] = fp
+    return out
+
+
+def _is_memory_rel(rel: Path) -> bool:
+    """Is `rel` (relative to an agent directory) part of that agent's memory?
+
+    True for MEMORY.md and anything under memory/. Everything else an agent
+    directory holds -- inbox/, scratch files, state -- is not memory."""
+    parts = rel.parts
+    return rel.name == "MEMORY.md" or (parts and parts[0] == "memory")
+
+
+def fork_team(new_team_dir: str | Path,
+              from_team_dir: str | Path | None = None,
+              overwrite: bool = False) -> dict:
+    """Fork a team: a new team from an existing one, over export/import.
+
+    A fork carries what a team *is* and leaves behind what it *did*. Copied:
+    the roster, the norms (NORMS.md) and every agent's memories. Not copied:
+    conversations (conversations.json, conversations_retired.jsonl), the inbox
+    and message bus (inbox/, bus.jsonl), and logs and runtime state (observer
+    and event/usage/model logs, locks, inflight markers, the .stop sentinel).
+    A fork starts with the parent's identity and none of its history -- its
+    agents have the parent's memories, so they know what it learned, and no
+    conversation, so the parent's work is not replayed into the new team's.
+
+    The selection is a positive allowlist, not a list of subtractions: a file
+    this module does not know the meaning of is not carried. A team directory
+    holds whatever a team's tools wrote there, and the one file a fork must
+    never leak -- a conversation -- looks like any other unless it is named.
+    """
+    src = resolve_team_dir(from_team_dir)
+    dst = resolve_team_dir(new_team_dir)
+    if src == dst:
+        raise ValueError(f"refusing to fork '{src}' onto itself: give a new team directory")
+    if not src.is_dir():
+        raise FileNotFoundError(f"source team directory not found: {src}")
+
+    roster_path = src / "roster.json"
+    agents: list[str] = []
+    if roster_path.exists():
+        # A roster that cannot be read must not produce a silent fork: the
+        # bundle would carry the roster file but no named agent's memory, and
+        # the fork would look successful while missing the team's identity.
+        try:
+            doc = roster_lib.load(roster_path)
+        except Exception as e:
+            raise ValueError(f"cannot fork '{src}': roster.json is not readable ({e})") from e
+        agents = [a["name"] for a in doc.get("agents", []) if "name" in a]
+
+    files_to_add: dict[str, Path] = {}
+    carried = ["roster"]
+    if roster_path.is_file():
+        files_to_add["roster.json"] = roster_path
+    if (src / "NORMS.md").is_file():
+        files_to_add["NORMS.md"] = src / "NORMS.md"
+        carried.append("norms")
+    # A team's own channels live in channels.json; it is config, not history,
+    # so a fork keeps its structure.
+    if (src / "channels.json").is_file():
+        files_to_add["channels.json"] = src / "channels.json"
+        carried.append("channels")
+
+    files_to_add.update(_agent_memory_files(src, agents, memory_only=True))
+    if any(a.startswith("agents/") for a in files_to_add):
+        carried.append("memory")
+
+    manifest = {
+        "format_version": "1.0",
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "team_name": dst.name,
+        "forked_from": src.name,
+        "agents": agents,
+        "components": carried,
+        "file_count": len(files_to_add) + 1,
+    }
+
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="ateam-fork-") as tmp:
+        bundle = Path(tmp) / "fork.tar.gz"
+        _write_bundle(bundle, files_to_add, manifest)
+        res = import_team(bundle, team_dir=dst, overwrite=overwrite)
+
+    return {
+        "status": "ok",
+        "action": "fork_team",
+        "team_dir": str(dst),
+        "forked_from": str(src),
+        "agents": agents,
+        "components": carried,
+        "file_count": manifest["file_count"],
+        "manifest": manifest,
+        "import": res,
     }
 
 
@@ -602,6 +727,11 @@ def main(argv: list[str] | None = None) -> int:
     p_import.add_argument("bundle", help="Path to bundle archive (.tar.gz)")
     p_import.add_argument("--overwrite", action="store_true", help="Overwrite existing non-empty directory")
 
+    # fork
+    p_fork = subparsers.add_parser("fork", help="Fork a new team from this one (roster, norms and memories, not conversations or logs)")
+    p_fork.add_argument("new_team_dir", help="Path to the new team directory to create")
+    p_fork.add_argument("--overwrite", action="store_true", help="Overwrite existing non-empty directory")
+
     args = parser.parse_args(argv)
     td = args.team_dir
 
@@ -687,6 +817,13 @@ def main(argv: list[str] | None = None) -> int:
                 overwrite=args.overwrite,
             )
             print(f"[imported team from {res['bundle_path']} ({res['file_count']} files)]")
+        elif args.command == "fork":
+            res = fork_team(
+                args.new_team_dir,
+                from_team_dir=td,
+                overwrite=args.overwrite,
+            )
+            print(f"[forked team {res['forked_from']} -> {res['team_dir']} ({res['file_count']} files)]")
         return 0
     except Exception as e:
         print(f"[error: {e}]", file=sys.stderr)

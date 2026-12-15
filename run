@@ -264,6 +264,10 @@ cmd_import() {
     exec "$PYTHON_BIN" -m ateam.lifecycle import "$@"
 }
 
+cmd_fork() {
+    exec "$PYTHON_BIN" -m ateam.lifecycle fork "$@"
+}
+
 cmd_test() {
     "$PYTHON_BIN" -m ateam.git_hygiene --quiet 2>/dev/null || true
     if [ "${1:-}" = "--live" ] || [ "${1:-}" = "evals/run_evals.py" ]; then
@@ -296,6 +300,8 @@ Commands:
   restart [--now]  Restart this team's supervisor gracefully on the installed code
   export <bundle>  Export team configuration, state, and memory to archive (.tar.gz)
   import <bundle>  Import team configuration, state, and memory from archive (.tar.gz)
+  fork <dir>       Fork this team into a new directory: roster, norms and
+                   memories, but not conversations, inbox or logs
   setup            Configure and verify your GEMINI_API_KEY with zero token burn
   setup --no-key   Record that you supply model access another way (internal
                    endpoint, ADC, custom runner); stops the key prompt for good
@@ -349,6 +355,10 @@ case "$SUBCMD" in
     import)
         shift || true
         cmd_import "$@"
+        ;;
+    fork)
+        shift || true
+        cmd_fork "$@"
         ;;
     setup)
         shift || true
