@@ -7,6 +7,31 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.38.0] - 2026-12-15
+
+### Added
+- **Optional verbs on HostRunner** (downstream ask #15): `"verbs"` in its
+  config names commands for `list_models`, `title`, `archive`,
+  `mark_read` and `judge`, each with JSON on stdin and skipped when not
+  configured.
+  - `list_models` feeds model choice like any runner's listing, so
+    `model_available()` sees what the host offers now.
+  - A conversation is titled when it is registered, and archived when it
+    is retired, so the host's list matches the team's.
+  - `mark_read` follows a turn that did not message or @mention the
+    operator.
+  - `judge` answers recall, trigger and prediction prompts with the host's
+    own model through `"judge_via": "runner"`, so no second API key is
+    needed.
+  - A verb that fails is a `host_verb` event and never fails the turn.
+
+  Downstream asked for a language-server runner that would replace about
+  440 lines of their adapter. A runner that knows one host's method names
+  is a runner for one host, so these are generic verbs instead, and the
+  host keeps a short shim. The acceptance test, reworded: the stock
+  supervisor runs a two-agent team on a fake host with only verbs and
+  config (`evals/test_host_verbs.py`).
+
 ## [4.37.0] - 2026-12-15
 
 ### Changed
@@ -2160,7 +2185,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.37.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.38.0...HEAD
+[4.38.0]: https://github.com/roelle/a-team/compare/v4.37.0...v4.38.0
 [4.37.0]: https://github.com/roelle/a-team/compare/v4.36.1...v4.37.0
 [4.36.1]: https://github.com/roelle/a-team/compare/v4.36.0...v4.36.1
 [4.36.0]: https://github.com/roelle/a-team/compare/v4.35.1...v4.36.0

@@ -13,6 +13,11 @@ which is the whole of "register before you deliver".
     FAKE_HOST_DELAY     seconds before the turn "ends" (default 0.2)
     FAKE_HOST_HANG      if set, the turn never ends
     FAKE_HOST_FAIL      if set, `send` exits 1
+    FAKE_HOST_MODELS    what `models` prints (a JSON list)
+    FAKE_HOST_JUDGE     what `judge` prints
+
+The optional verbs (`models`, `title`, `archive`, `mark-read`, `judge`)
+read JSON on stdin and are logged like the rest.
 """
 import json
 import os
@@ -71,6 +76,14 @@ def main(argv):
         end_turn_later(conv)
     elif cmd == "cancel":
         log(call="cancel", conversation=args[0])
+    elif cmd == "models":
+        print(os.environ.get("FAKE_HOST_MODELS", '["fast-model", "default-model"]'))
+    elif cmd in ("title", "archive", "mark-read"):
+        log(call=cmd, args=args, payload=json.loads(sys.stdin.read() or "null"))
+    elif cmd == "judge":
+        doc = json.loads(sys.stdin.read() or "{}")
+        log(call="judge", model=doc.get("model"), prompt=doc.get("prompt", "")[:200])
+        print(os.environ.get("FAKE_HOST_JUDGE", '```json\n{"apply": []}\n```'))
     elif cmd == "complete":
         time.sleep(float(os.environ.get("FAKE_HOST_DELAY", "0.2")))
         sig = Path(os.environ["FAKE_HOST_SIGNALS"]) / f"{args[0]}.jsonl"

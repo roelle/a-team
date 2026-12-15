@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.37.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.38.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.37.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.38.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -889,6 +889,24 @@ unless configured; the real fix is in the host's hook.
 `evals/test_runner_host.py` and `evals/test_upstream_host_turns.py` drive
 it against a fake host.
 
+Beyond start, deliver and cancel, a custom host needs the same few
+operations wherever it runs, so the runner config's `"verbs"` names an
+optional command for each. Each gets JSON on stdin, and one that is not
+configured is skipped:
+
+| Verb | When | In | Out |
+|---|---|---|---|
+| `list_models` | model choice, `doctor`, the app's picker | nothing | a JSON list of model ids |
+| `title` | a conversation is registered (`"title_format"`, default `{agent} ({team})`) | `{conversation, agent, title}` | |
+| `archive` | a conversation is retired | `{conversation, agent}` | |
+| `mark_read` | a turn ended without a message or @mention to the operator | `{conversation, agent}` | |
+| `judge` | recall, trigger and prediction judging with `"judge_via": "runner"` | `{prompt, model}` | the model's answer |
+
+A verb that fails is recorded as a `host_verb` event, and the turn goes
+on. With `judge`, a team on any host judges with the host's own model and
+no second API key. A host's adapter becomes a short shim mapping these to
+its own API (downstream's language-server host, ask #15).
+
 **Turns run concurrently.** The supervisor dispatches with the runner's
 `begin()`/`poll()` and reaps turns as they end, so four agents with mail take
 one turn's time rather than four, and a twelve-minute turn for one agent holds
@@ -1621,6 +1639,9 @@ Check sample size and variance before calling a winner. ...
   secret). The key travels in an `Authorization: Bearer` header. It does not
   embed, so candidates come from words. Set under `memory_recall`, and it
   also serves `memory_triggers.judge` and `principle_judge`.
+- **The host's own model.** `"judge_via": "runner"` asks the team's runner:
+  a host runner with a `judge` verb answers with the host's model (the
+  roster's `"judge"` names it, if the host takes one). No second API key.
 - **It does not hold up the team.** Only the judge is on a turn's path.
   Cues, vectors and the miss check run in the background, so a turn no
   longer waits 15-50 seconds for three model calls in a row. A turn
@@ -2549,7 +2570,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.37.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.38.0"
 python -m ateam.supervisor --version
 ```
 

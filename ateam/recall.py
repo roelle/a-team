@@ -437,6 +437,44 @@ class OpenAICompatible:
         return _parse_json(doc["choices"][0]["message"]["content"] or "", "the judge")
 
 
+class RunnerJudge:
+    """The team's own runner as the judge (judge_via "runner"): a host
+    runner with a "judge" verb answers with the host's own model, so a team
+    on any host can judge recall, triggers and predictions with no second
+    API key. The roster's "judge" names the model, if the host takes one."""
+
+    def __init__(self, cfg: dict):
+        self.cfg, self._runner, self._tried = cfg, None, False
+
+    def _get(self):
+        if not self._tried:
+            self._tried = True
+            from . import runner as runner_lib
+            td = os.environ.get("ATEAM_TEAM_DIR")
+            try:
+                spec, config = runner_lib._resolve(None, None, Path(td)) if td else (None, None)
+                cls = runner_lib.runner_class(spec)
+                if cls is not None and callable(getattr(cls, "judge", None)):
+                    self._runner = cls(config)
+            except (Exception, SystemExit):
+                self._runner = None
+        return self._runner
+
+    @property
+    def available(self) -> bool:
+        r = self._get()
+        return bool(r is not None and "judge" in (getattr(r, "verbs", {}) or {}))
+
+    def embed(self, texts, task):
+        raise RuntimeError("the runner's judge does not embed")
+
+    def ask(self, prompt: str) -> dict:
+        r = self._get()
+        if r is None:
+            raise RuntimeError("the team's runner has no judge")
+        return _parse_json(r.judge(prompt, self.cfg.get("judge")), "the runner's judge")
+
+
 class _Pair:
     """An embedder and a judge as one backend: embed() from the first,
     ask() from the second."""
@@ -463,10 +501,13 @@ class _Pair:
 
 def backend_for(cfg: dict):
     """Embeddings from the API when a key is set. The judge: "api" (needs the
-    key), "agy" (the agy CLI), "openai" (an OpenAI-compatible endpoint --
+    key), "agy" (the agy CLI), "runner" (the team's runner's judge verb),
+    "openai" (an OpenAI-compatible endpoint --
     base_url + model + key_env in the roster), a command's argv
     (CommandJudge), or "auto" -- the API with a key, else agy."""
     via = cfg.get("judge_via", "auto")
+    if via == "runner":
+        return _Pair(None, RunnerJudge(cfg))
     if via == "openai":
         # No embedder, and no Gemini built at all: its key_env is this
         # backend's, so a Gemini made from this cfg would read the OpenAI

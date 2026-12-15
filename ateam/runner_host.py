@@ -74,6 +74,28 @@ taken as ended: `cancel` is sent to stop what was left running, and the
 turn is recorded with "ended_by": "idle_reply". The line the hook writes
 later for that turn is not counted as one of the host's own turns.
 
+## Optional verbs
+
+Every custom host needs the same few operations beyond start and deliver,
+so they are optional commands here too, each skipped when not configured.
+Each gets JSON on stdin and a fresh environment like start's:
+
+    "verbs": {
+      "list_models": ["host", "models"],         # nothing in; a JSON list of ids out
+      "title":       ["host", "title"],          # {"conversation", "agent", "title"}
+      "archive":     ["host", "archive"],        # {"conversation", "agent"}: retired
+      "mark_read":   ["host", "mark-read"],      # {"conversation", "agent"}: after a
+                                                 # turn that did not message the operator
+      "judge":       ["host", "judge"]           # {"prompt", "model"} in; text out
+    }
+
+`title` is sent once a conversation is registered (`"title_format"`,
+default "{agent} ({team})"), `archive` when it is retired, so a host's own
+list of conversations matches the team's. `list_models` feeds model choice
+like any runner's listing. `judge` lets recall, triggers and predictions be
+judged by the host's own model with `"judge_via": "runner"`, with no second
+API key. A verb that fails is logged and the turn goes on.
+
 ## Capabilities
 
 All False unless the configuration says otherwise, under "capabilities".
@@ -91,6 +113,21 @@ from .runner import Runner
 
 PRIMER = ("This session was created by the team supervisor. Nothing is "
           "being asked of you yet; your brief and first task follow.")
+
+
+VERBS = ("list_models", "title", "archive", "mark_read", "judge", "activity")
+
+
+def run_verb(argv: list[str], payload: dict | None, timeout: float = 120, env=None) -> str:
+    """Run one verb command with `payload` as JSON on stdin; its stdout."""
+    try:
+        r = subprocess.run(argv, input=json.dumps(payload) if payload is not None else "",
+                           capture_output=True, text=True, timeout=timeout, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise RuntimeError(f"{argv[0]}: {e}") from None
+    if r.returncode != 0:
+        raise RuntimeError(f"{argv[0]} exited {r.returncode}: {(r.stderr or '').strip()[:300]}")
+    return (r.stdout or "").strip()
 
 
 class HostRunner(Runner):
@@ -120,6 +157,9 @@ class HostRunner(Runner):
         # A host whose deliver command can carry the model for that turn says so.
         self.switches_model_in_conversation = bool(caps.get("switches_model_in_conversation", False))
         self.inbox_pull = bool(c.get("inbox_pull", False))
+        self.verbs = {k: list(v) for k, v in (c.get("verbs") or {}).items()
+                      if k in VERBS and isinstance(v, list) and v}
+        self.title_format = c.get("title_format") or "{agent} ({team})"
         idle = c.get("idle_finish") or {}
         self.idle_argv = list(idle.get("last_step") or []) if isinstance(idle, dict) else []
         self.idle_after = float(idle.get("after", 120)) if isinstance(idle, dict) else 120.0
@@ -159,11 +199,37 @@ class HostRunner(Runner):
 
     @classmethod
     def list_models(cls, config=None):
-        """The config's "models": a list of ids, or of {"id", "label"}."""
-        raw = (config or {}).get("models")
+        """The host's own listing (the "list_models" verb), else the config's
+        "models": a list of ids, or of {"id", "label"}."""
+        argv = ((config or {}).get("verbs") or {}).get("list_models")
+        raw = None
+        if argv:
+            try:
+                out = run_verb(argv, None, timeout=float((config or {}).get("start_timeout", 120)))
+                raw = json.loads(out) if out else None
+            except (ValueError, RuntimeError):
+                raw = None
+        raw = raw if isinstance(raw, list) else (config or {}).get("models")
         if not raw:
             return None
         return [m if isinstance(m, dict) else {"id": str(m), "label": str(m)} for m in raw]
+
+    def verb(self, name: str, payload: dict | None, agent: str = "") -> str | None:
+        """Run an optional verb; its stdout, or None when it is not
+        configured or failed (logged as a `host_verb` event)."""
+        argv = self.verbs.get(name)
+        if not argv:
+            return None
+        try:
+            return run_verb(self._fill(argv, agent=agent, **{k: str(v) for k, v in (payload or {}).items()
+                                                              if k not in ("agent", "prompt")}),
+                            payload, timeout=self.start_timeout, env=self._env(agent) if agent else None)
+        except RuntimeError as e:
+            try:
+                self.observer.record_event("host_verb", verb=name, agent=agent, error=str(e)[:300])
+            except Exception:
+                pass
+            return None
 
     def model_for(self, agent: str) -> str:
         """An operator override (ateam.models), else the roster, then the
@@ -318,6 +384,9 @@ class HostRunner(Runner):
                 conv = self._start(agent)
                 # Register, then deliver: see "Two-phase start".
                 self.remember_conversation(agent, conv)
+                self.verb("title", {"conversation": conv, "agent": agent,
+                                    "title": self.title_format.format(
+                                        agent=agent, team=self.team_dir.parent.name)}, agent)
                 signal = self.signal_path(conv)
                 # The turn's own timeout, not start_timeout: a host that
                 # initialises its tool servers synchronously spends that on
@@ -398,7 +467,38 @@ class HostRunner(Runner):
                                       **tokens, **self.meta_for(agent))
         except Exception:
             pass
+        if "mark_read" in self.verbs and not self._told_operator(agent, handle["started"]):
+            # Nothing for the operator: the host's unread mark would only
+            # send them to a conversation with nothing in it for them.
+            self.verb("mark_read", {"conversation": conv, "agent": agent}, agent)
         return ""           # no transcript on this host; the turn ended
+
+    def _told_operator(self, agent: str, since: float) -> bool:
+        """Whether `agent` wrote to the operator (a direct message, or an
+        @mention) since `since`, by the bus record."""
+        from . import logtail
+        cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since - 1))
+        for r in logtail.newest(self.team_dir / "bus.jsonl", contains=f'"from": "{agent}"'.encode()):
+            if str(r.get("ts") or "") < cutoff:
+                return False
+            if r.get("from") == agent and (r.get("to") == "user" or "user" in (r.get("mentions") or [])):
+                return True
+        return False
+
+    def reset(self, agent: str | None = None) -> None:
+        retiring = self.conversations()
+        retiring = (retiring if agent is None else
+                    {agent: retiring[agent]} if agent in retiring else {})
+        super().reset(agent)
+        for name, conv in retiring.items():
+            self.verb("archive", {"conversation": conv, "agent": name}, name)
+
+    def judge(self, prompt: str, model: str | None = None) -> str:
+        """The host's own model, on a prompt with no tools (the "judge" verb)."""
+        out = self.verb("judge", {"prompt": prompt, "model": model or ""})
+        if out is None:
+            raise RuntimeError("no judge verb, or it failed")
+        return out
 
     def _note_untracked(self, agent: str, conv: str, count: int,
                         after: int | None = None) -> None:
