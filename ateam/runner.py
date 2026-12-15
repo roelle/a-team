@@ -896,41 +896,6 @@ def _inflight(team_dir: Path) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
-def _retire(team_dir: Path, agent: str) -> str | None:
-    """Retire `agent`'s conversation: append the retired row and drop it from
-    conversations.json. Returns the retired id, or None if there was none.
-
-    The write is exactly Runner.reset's: the id is recorded in
-    conversations_retired.jsonl before it is removed, so anything that maps a
-    conversation id back to an agent (audit attribution, containment) still
-    finds it after the agent is cycled.
-    """
-    from . import origin
-    convs_path = team_dir / "conversations.json"
-    try:
-        convs = json.loads(convs_path.read_text(encoding="utf-8"))
-        convs = convs if isinstance(convs, dict) else {}
-    except (OSError, ValueError):
-        convs = {}
-    if agent not in convs:
-        return None
-    cid = convs[agent]
-    try:
-        retired = team_dir / "conversations_retired.jsonl"
-        retired.parent.mkdir(parents=True, exist_ok=True)
-        with retired.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({
-                "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "agent": agent, "conversation": cid}) + "\n")
-    except OSError:
-        pass                        # bookkeeping must not block the reset
-    convs = {k: v for k, v in convs.items() if k != agent}
-    convs_path.parent.mkdir(parents=True, exist_ok=True)
-    convs_path.write_text(json.dumps(convs, indent=2, sort_keys=True))
-    origin.forget(team_dir, agent)
-    return cid
-
-
 def _cli_runner(team_dir: Path) -> "Runner":
     """The runner this team runs on, resolved from the roster (not just the
     environment), so `render`/`env`/`sessions` describe what a turn would
@@ -995,8 +960,8 @@ def main(argv=None) -> int:
     p_reset.add_argument("agent")
     p_reset.add_argument("--no-distill", action="store_true",
                          help="Retire without a distill turn (for a conversation "
-                              "too large to load). This is the default behaviour; "
-                              "the flag is accepted so the intent is explicit.")
+                              "too large to load). Required: a reset with a distill "
+                              "turn is the supervisor's cycle.")
     p_reset.add_argument("--force", action="store_true",
                          help="Retire even while the agent has a turn in flight")
 
@@ -1057,7 +1022,12 @@ def main(argv=None) -> int:
         since = turn.get("ts", "?")
         sys.exit(f"{agent} has a turn in flight (since {since}); retry with "
                  f"--force to retire its conversation anyway")
-    cid = _retire(team_dir, agent)
+    # Through the team's runner, so what a runner does on retiring (a host's
+    # archive verb) happens here too; the retired row is Runner.reset's.
+    r = _cli_runner(team_dir)
+    cid = r.conversation_id(agent)
+    if cid is not None:
+        r.reset(agent)
     if cid is None:
         print(f"{agent}: no live conversation to retire")
     else:

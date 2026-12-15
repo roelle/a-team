@@ -7,7 +7,36 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.40.0] - 2026-12-15
+
+Both changes are theseus's, reviewed by its qa; Claude merged and reviewed
+them, changing what is noted.
+
 ### Added
+- **`python -m ateam.runner`: a runner-generic CLI.** `reset --no-distill
+  [--force] AGENT` retires an agent's conversation without a distill turn —
+  for a conversation too large to load — writing the same retired row
+  `Runner.reset` does so attribution survives; it is refused while the agent
+  has a turn in flight (inflight.json) unless `--force`. `sessions` prints
+  each agent's conversation id, and `render`/`env` show the argv and
+  environment the runner would start an agent with (a new `Runner.launch`,
+  which a host runner overrides). Offline tests in
+  `evals/test_runner_cli.py`; all nine failed before this change and pass
+  after.
+- **`env` redacts secrets.** `env` prints the environment a host runner
+  would be handed, which is the supervisor's own environment and carries
+  the keys that run the agents. It now replaces the value of any
+  secret-looking variable name (KEY, TOKEN, SECRET, PASSWORD, PASS,
+  CREDENTIAL, AUTH, COOKIE, PRIVATE, SESSION) with `<redacted>`, so a
+  listing cannot become a key dump; the names are still shown. The first
+  list named only KEY/TOKEN/SECRET/PASSWORD and a review found it let
+  GPG_PASSPHRASE, AWS_SESSION, AUTHORIZATION and COOKIE through. Five tests
+  in `evals/test_runner_cli.py` cover the leak, the plain-variable case,
+  and the redactor; four fail on the old code.
+  In review: `reset` now retires through the team's runner (`Runner.reset`)
+  rather than a copy of it, so a host runner's `archive` verb (4.38.0)
+  fires too; and `--no-distill`'s help no longer calls it the default,
+  since `reset` refuses without it.
 - **The brief now carries rules real failures showed it was missing.** Each is
   a section (or paragraph) added to `ateam/persona.py`, cited to the failure
   that produced it:
@@ -122,27 +151,6 @@ the README for what counts as the public surface.
   (it was seen there on 2026-12-14). A first run by hand still prints the
   full link. The Dockerfile, README and docs/app.md say how to read the
   token in a container.
-- **`python -m ateam.runner`: a runner-generic CLI.** `reset --no-distill
-  [--force] AGENT` retires an agent's conversation without a distill turn —
-  for a conversation too large to load — writing the same retired row
-  `Runner.reset` does so attribution survives; it is refused while the agent
-  has a turn in flight (inflight.json) unless `--force`. `sessions` prints
-  each agent's conversation id, and `render`/`env` show the argv and
-  environment the runner would start an agent with (a new `Runner.launch`,
-  which a host runner overrides). Offline tests in
-  `evals/test_runner_cli.py`; all nine failed before this change and pass
-  after.
-- **`env` redacts secrets.** `env` prints the environment a host runner
-  would be handed, which is the supervisor's own environment and carries
-  the keys that run the agents. It now replaces the value of any
-  secret-looking variable name (KEY, TOKEN, SECRET, PASSWORD, PASS,
-  CREDENTIAL, AUTH, COOKIE, PRIVATE, SESSION) with `<redacted>`, so a
-  listing cannot become a key dump; the names are still shown. The first
-  list named only KEY/TOKEN/SECRET/PASSWORD and a review found it let
-  GPG_PASSPHRASE, AWS_SESSION, AUTHORIZATION and COOKIE through. Five tests
-  in `evals/test_runner_cli.py` cover the leak, the plain-variable case,
-  and the redactor; four fail on the old code.
-
 ## [4.36.1] - 2026-12-15
 
 ### Fixed
@@ -2264,7 +2272,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.39.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.40.0...HEAD
+[4.40.0]: https://github.com/roelle/a-team/compare/v4.39.0...v4.40.0
 [4.39.0]: https://github.com/roelle/a-team/compare/v4.38.0...v4.39.0
 [4.38.0]: https://github.com/roelle/a-team/compare/v4.37.0...v4.38.0
 [4.37.0]: https://github.com/roelle/a-team/compare/v4.36.1...v4.37.0
