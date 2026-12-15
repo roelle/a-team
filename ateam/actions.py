@@ -453,6 +453,17 @@ def _tell(team_dir, agent: str, t: dict, text: str, wake: bool) -> None:
         pass
 
 
+def record_feedback(team_dir, msg_id: str, correction: str = "", stated_reason: str = "",
+                    by: str = "user") -> dict:
+    """The operator's correction of an agent's message and their reason, kept
+    for the team's model of them (ateam.predictions.record_feedback)."""
+    from . import predictions
+    try:
+        return predictions.record_feedback(team_dir, msg_id, correction, stated_reason, by=by)
+    except predictions.PredictionError as e:
+        raise OperatorError(str(e)) from None
+
+
 def set_model(team_dir, agent: str, model: str, until: str | None = None,
               reason: str = "", by: str | None = None) -> dict:
     from . import models

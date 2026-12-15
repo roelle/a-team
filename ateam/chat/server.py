@@ -426,6 +426,13 @@ class App:
             return actions.delete_message(t.dir, mid, by=self.author, own_only=own)
         raise actions.OperatorError("edit or delete")
 
+    def feedback(self, team: str, body: dict) -> dict:
+        """Thumbs-down on an agent's message: the reason, and what it should
+        have said, for the team's model of you (actions.record_feedback)."""
+        return actions.record_feedback(self.team(team).dir, body.get("id") or "",
+                                       body.get("correction") or "", body.get("reason") or "",
+                                       by=self.author)
+
     def clear_waiting(self, team: str, body: dict) -> dict:
         return {"cleared": actions.clear_waiting(self.team(team).dir, ids=body.get("ids") or (),
                                                  sender=body.get("from"), by=self.author)}
@@ -911,7 +918,8 @@ class Handler(BaseHTTPRequestHandler):
                      "/api/update": self.app.update, "/api/attach": self.app.attach,
                      "/api/avatar": self.app.avatar, "/api/bookmarks": self.app.bookmarks,
                      "/api/clear_waiting": self.app.clear_waiting,
-                     "/api/message": self.app.message, "/api/operator": self.app.operator}
+                     "/api/message": self.app.message, "/api/operator": self.app.operator,
+                     "/api/feedback": self.app.feedback}
             if path == "/api/new_team":
                 return self._json(self.app.new_team(body))
             fn = route.get(path)

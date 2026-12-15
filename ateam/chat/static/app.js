@@ -1656,6 +1656,8 @@ function msgMenu(m, x, y, inThread) {
       ? { label: "Done following up", hint: "closes the follow-up", act: () => Promise.all(open.map((t) => doneTask(t.id, true))).then(() => toast("Follow-up closed")) }
       : { label: "Follow up later", hint: "waits on you", act: () => followUp(m) }),
     { label: "Make a task…", act: () => taskModal({ fromMessage: m }) },
+    !S.state.member && m.from !== "user" && m.from !== "supervisor" && !m.deleted
+      && { label: "👎 Not like that…", hint: "teaches the team", act: () => feedbackModal(m) },
     !m.deleted && { label: "Copy text", act: () => copied(m.content || "", "Text") },
     mine && { label: "Edit", act: () => { const b = document.querySelector(`${inThread ? "#drawer-thread" : "#messages"} [data-edit="${CSS.escape(m.id)}"]`); if (b) startEdit(b); } },
     mine && { label: "Delete…", cls: "danger", act: () => deleteMessage(m.id) },
@@ -1718,6 +1720,19 @@ function markViewRead(k) {
   if (S.keepUnread === k) S.keepUnread = null;
   save("agychat.seen", S.seen); save("agychat.marked", S.marked); saveThreadsSeen();
   renderSidebar();
+}
+
+// Thumbs-down on an agent's message: why, and optionally what it should have
+// said. Kept for the team's model of you, apart from what you write in
+// conversation (predictions.jsonl "feedback" rows).
+function feedbackModal(m) {
+  const reason = prompt(`What was wrong with ${sender(m)}'s message? (why, in a line)`);
+  if (reason === null) return;
+  const correction = prompt("What should it have said? (optional)") || "";
+  if (!reason.trim() && !correction.trim()) return;
+  api("/api/feedback", { id: m.id, reason, correction })
+    .then(() => toast("Kept: the team learns from it"))
+    .catch((err) => toast(err.message, true));
 }
 
 // Follow up later: a task you own, from the message, waiting on you (Waiting

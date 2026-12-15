@@ -93,6 +93,22 @@ def test_a_leading_dot_allows_every_name_under_it(server):
         assert call(port, "GET", "/api/teams", token=app.token, host=name)[0] == 403, name
 
 
+def test_a_thumbs_down_keeps_the_reason_for_the_teams_model_of_you(server):
+    """Downstream ask #24: feedback captured where the operator already is."""
+    from ateam import predictions
+    from ateam.transport import load as load_transport
+    app, port, td, _ = server
+    load_transport("coder").send_kind("user", "Refactored the parser.", kind="work")
+    mid = [json.loads(l) for l in (td / "bus.jsonl").read_text().splitlines()][-1]["id"]
+    status, body = call(port, "POST", "/api/feedback", {"team": "demo", "id": mid,
+                        "reason": "tell me what it fixes", "correction": ""}, token=app.token)
+    assert status == 200 and body["stated_reason"] == "tell me what it fixes"
+    assert predictions.feedback(td)[0]["by"] == "matt"
+    status, body = call(port, "POST", "/api/feedback", {"team": "demo", "id": "nope",
+                        "reason": "x"}, token=app.token)
+    assert status == 400
+
+
 def test_a_change_must_be_json(server):
     app, port, *_ = server
     status, _ = call(port, "POST", "/api/post", {"team": "demo", "channel": "general",

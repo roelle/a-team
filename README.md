@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.42.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.43.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.42.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.43.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -1156,6 +1156,27 @@ says about how you think, decide or like to be written to, to be saved with
 `save_memory`; `"lessons": false` turns that off. With `"require": true`, a
 message to you (a direct message, or a post that @mentions you or one of
 your handles) without `predicted` is refused, which says to pass it.
+
+**A model of you, before a message goes out** (downstream ask #24). A
+roster `"operator_model": {"command": [...], "hold_below": 0.4}` names a
+command that reads each draft to you before it is sent. It gets `agent`,
+`message`, `predicted`, `channel` and `thread` on stdin, and prints
+`{"score": 0-1, "note": "..."}`, with `"hold": true` if the draft should
+wait.
+- The score is a `scored` row in `predictions.jsonl`, keyed by the
+  message's id, next to the agent's own prediction.
+- A draft it holds, or one scoring under `hold_below`, is refused once with
+  the note. Sent again, it goes out.
+- A command that fails sends the message unscored, and records a
+  `validator_error` event.
+
+Your side of it is feedback. **👎 Not like that…** in an agent message's menu
+in the app asks why, and what it should have said; so does
+`actions.record_feedback(team_dir, msg_id, correction, stated_reason)`. Each
+is a `feedback` row, kept apart from what you write in conversation, so a
+model of you can tell what you said you want from how you happened to put
+it. Building and tuning the model is the team's (or yours); a-team keeps the
+seam and the record.
 
 `python -m ateam.supervisor --report` ends with each agent's hit rate,
 hits / marked, with how many of its predictions you answered;
@@ -2644,7 +2665,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.42.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.43.0"
 python -m ateam.supervisor --version
 ```
 

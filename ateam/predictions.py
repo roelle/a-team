@@ -37,7 +37,9 @@ Roster: "operator_predictions": {"require": false, "judge": null,
 
 predictions.jsonl rows: {"event": "paired", msg_id, author, predicted,
 message, actual_reply_id, actual, ts}; {"event": "marked", msg_id, verdict,
-by, why, ts}; {"event": "lesson", msg_id, ts}.
+by, why, ts}; {"event": "lesson", msg_id, ts}; and, from the operator model
+(ateam.operator_model), {"event": "scored", msg_id, author, score, note} and
+{"event": "feedback", msg_id, author, correction, stated_reason, by}.
 """
 from __future__ import annotations
 
@@ -218,6 +220,32 @@ def judge(team_dir, pair: dict, cfg: dict | None = None) -> dict | None:
     if verdict not in VERDICTS:
         return None
     return mark(team_dir, pair["msg_id"], verdict, f"judge:{model}", str(ans.get("why") or ""))
+
+
+def record_feedback(team_dir, msg_id: str, correction: str = "", stated_reason: str = "",
+                    by: str = "user") -> dict:
+    """The operator's correction of an agent's message and the reason they
+    give, as a "feedback" row: kept apart from what they write in
+    conversation ("paired"), so a model of the operator can tell what they
+    said they want from how they happened to put it. Downstream ask #24."""
+    from .record import Record
+    msg = next((m for m in Record(team_dir).bus() if m.get("id") == msg_id), None)
+    if msg is None:
+        raise PredictionError(f"no message {msg_id!r}")
+    if msg.get("from") in ("user", "supervisor"):
+        raise PredictionError("feedback is on an agent's message")
+    if not (correction or "").strip() and not (stated_reason or "").strip():
+        raise PredictionError("say what was wrong (a reason) or what it should have said")
+    row = {"event": "feedback", "msg_id": msg_id, "author": msg.get("from"),
+           "correction": (correction or "").strip()[:4000],
+           "stated_reason": (stated_reason or "").strip()[:2000], "by": by, "ts": _stamp()}
+    _append(team_dir, row)
+    return row
+
+
+def feedback(team_dir) -> list[dict]:
+    """Every feedback row, oldest first."""
+    return [r for r in rows(team_dir) if r.get("event") == "feedback"]
 
 
 def lesson_text(pair: dict) -> str:

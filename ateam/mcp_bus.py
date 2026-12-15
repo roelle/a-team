@@ -788,12 +788,18 @@ def _send(t: Transport, a: dict) -> str:
                     f"its result goes to the user, and none names it. Have a "
                     f"teammate record_review(..., task_id='{task_id}') first]")
     meta = {}
+    scored = None
     if to == "user":
         predicted, refusal = _prediction(t, a)
         if refusal:
             return refusal
         if predicted:
             meta["predicted"] = predicted
+        from . import operator_model
+        scored = operator_model.score(_team_dir(t), t.me, content, predicted)
+        hold = operator_model.held(_team_dir(t), t.me, content, scored)
+        if hold:
+            return hold
     thread = a.get("thread").strip() if isinstance(a.get("thread"), str) and a.get("thread").strip() else None
     if thread:
         try:
@@ -804,6 +810,9 @@ def _send(t: Transport, a: dict) -> str:
         out = t.send_kind(to, content, kind=kind, task_id=task_id or None, **meta)
     if not out.startswith("[error"):
         who = heartbeat.describe(_team_dir(t))
+        if scored:
+            from . import operator_model
+            operator_model.log(_team_dir(t), _last_sent(_team_dir(t), t.me, to), t.me, scored)
         if to == "user":
             out = "[queued for the user; they read it when they next look]"
         elif to in roster_lib.person_ids(channels_doc(_team_dir(t))):
@@ -876,14 +885,33 @@ def _post_to_channel(t: Transport, a: dict) -> str:
                 f"{again['id']}, {where}, and it is there. If it belongs in a thread, post one "
                 f"line there (thread=<id of the thread's first message>) saying so; do not "
                 f"post the whole message again]")
+    scored = None
+    if to_operator:
+        from . import operator_model
+        scored = operator_model.score(td, t.me, content, predicted, chan.lstrip("#"), thread)
+        hold = operator_model.held(td, t.me, content, scored)
+        if hold:
+            return hold
     try:
         out = channels.post(t, td, chan, content, kind=kind, thread=thread,
                             task_id=task_id or None, predicted=predicted)
     except channels.ChannelError as e:
         return f"[refused: {e}]"
+    if scored:
+        from . import operator_model
+        operator_model.log(td, out.get("id"), t.me, scored)
     woke = ", ".join(out["woke"]) or "nobody (no one was mentioned)"
     return (f"[posted to #{out['channel']} as id {out['id'] or '?'}; it wakes {woke}; "
             f"the other members read it on their next wake]")
+
+
+def _last_sent(td, me: str, to: str) -> str | None:
+    """The id of `me`'s latest direct message to `to`, from the record."""
+    from . import logtail
+    for r in logtail.newest(Path(td) / "bus.jsonl", contains=f'"from": "{me}"'.encode()):
+        if r.get("from") == me and r.get("to") == to and not r.get("channel"):
+            return r.get("id")
+    return None
 
 
 #: How far back an agent's own post counts as the one it is about to repeat.

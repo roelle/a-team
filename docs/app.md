@@ -178,6 +178,10 @@ untick that and pick some.
   and no agent is told. A 🔖 tag under the message shows it while it is
   open, and "Done following up" in the menu closes it. Only the operator
   has follow-ups.
+- **👎 Not like that…** in an agent message's menu asks what was wrong and,
+  optionally, what it should have said. It is kept as feedback for the
+  team's model of you (README: "A model of you"), apart from what you write
+  in conversation. Only the operator has it.
 - **Channels are pull, mentions are push.** Posting to a channel wakes only
   the agents you mention: `@coder`, `@here` (everyone in the channel), `@all`
   (the whole team). Everyone else in the channel gets the post as unread mail

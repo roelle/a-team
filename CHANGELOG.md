@@ -7,6 +7,35 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.43.0] - 2026-12-15
+
+### Added
+- **A model of the operator, before a message goes out** (downstream ask
+  #24, `ateam/operator_model.py`). A roster `"operator_model": {"command":
+  [...], "hold_below": 0.4}` scores each draft an agent sends the operator:
+  a direct message to `user`, or a channel post that mentions them.
+  - The command gets the draft and its prediction as JSON, and prints
+    `{"score", "note"}`, with `"hold": true` if the draft should wait.
+  - The score is a `scored` row in `predictions.jsonl`, keyed by the sent
+    message's id, next to its `predicted`.
+  - A draft it holds, or one scoring under `hold_below`, is refused once
+    with the note, as a memory trigger holds a call. Sent again, it goes
+    out.
+  - A failing command sends the message unscored and records a
+    `validator_error` event.
+
+  The simulator and its tuning are downstream's; this is the seam and the
+  record.
+- **Feedback on an agent's message, kept apart from conversation.**
+  `actions.record_feedback(team_dir, msg_id, correction, stated_reason)`
+  and the app's **👎 Not like that…** (an agent message's menu; operator
+  only) write a `feedback` row: what was wrong and what it should have
+  said. These rows are separate from the operator's observed replies, the
+  `paired` rows. `predictions.feedback()` returns them. Downstream's
+  acceptance test is adopted: a draft gets a score row, and the operator's
+  correction is stored apart from observed writing
+  (`evals/test_operator_model.py`).
+
 ## [4.42.0] - 2026-12-15
 
 ### Added
@@ -2331,7 +2360,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.42.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.43.0...HEAD
+[4.43.0]: https://github.com/roelle/a-team/compare/v4.42.0...v4.43.0
 [4.42.0]: https://github.com/roelle/a-team/compare/v4.41.0...v4.42.0
 [4.41.0]: https://github.com/roelle/a-team/compare/v4.40.0...v4.41.0
 [4.40.0]: https://github.com/roelle/a-team/compare/v4.39.0...v4.40.0
