@@ -986,7 +986,15 @@ runner config's `"idle_finish": {"last_step": [...], "after": 120,
 final reply with no tool calls has been the latest step for `after`
 seconds with no stop-hook line, the turn ends, `cancel` stops what was
 left running, and the turn is recorded with `ended_by: idle_reply`. Off
-unless configured; the real fix is in the host's hook.
+unless configured; the real fix is in the host's hook. A turn that outlives
+its `timeout` but is plainly still working is the other side of this: the
+runner config's `"activity": {"glob": "<pattern>"}` (a relative pattern is
+taken under the team directory) or `{"command": [argv]}`, with
+`"activity_cap"` seconds, extends the deadline each time the probe reports
+fresh activity — the glob's newest matching file moved, or the command exited
+0 — but never past `activity_cap` from the turn's start, so the cap, not the
+clock, ends a turn whose work never stops. Off unless configured, and a cap no
+larger than `timeout` changes nothing.
 `evals/test_runner_host.py` and `evals/test_upstream_host_turns.py` drive
 it against a fake host.
 

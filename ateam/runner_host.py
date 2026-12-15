@@ -74,6 +74,33 @@ taken as ended: `cancel` is sent to stop what was left running, and the
 turn is recorded with "ended_by": "idle_reply". The line the hook writes
 later for that turn is not counted as one of the host's own turns.
 
+## A turn that outlives its deadline but not its work
+
+`timeout` is a wall-clock bound, and a long turn that is plainly still
+working -- a build writing files, a test run -- hits it and is cancelled and
+reported as a failure, seven of them in two days on one team. A host that can
+say "the turn is still working" lets the runner hear it:
+
+    "activity": {"glob": "work/**/*"},   # newest mtime moved (team-relative)
+    "activity_cap": 3600
+
+or, for a host that reports it directly,
+
+    "activity": {"command": ["host", "is-busy", "{conversation}"]},
+    "activity_cap": 3600
+
+When a turn reaches its deadline the probe is consulted: the glob's newest
+matching file (relative patterns are taken under the team directory) must have
+a *different* mtime than at the previous look, or the command must exit 0. On
+fresh activity the turn is given another `timeout` seconds -- and no more -- so
+a turn whose work keeps changing runs to `activity_cap` seconds from its start
+and no further, and one whose work has stopped ends at the next deadline as
+before. The cap, not the clock, is what guarantees termination; the probe only
+decides whether the turn has earned the next interval. With no probe, or a cap
+no larger than `timeout`, nothing changes: the turn times out exactly as it
+did. A probe that cannot run (a missing glob, a command that errors) is not
+activity, and is logged as a `host_activity` event the first time it fails.
+
 ## Optional verbs
 
 Every custom host needs the same few operations beyond start and deliver,
@@ -103,6 +130,7 @@ This runner cannot see the host's tool calls, confine its agents, or withhold
 a tool schema; a host that does any of that through its own hooks can say so
 here, and nothing downstream will assume it otherwise.
 """
+import glob
 import json
 import os
 import subprocess
@@ -164,6 +192,19 @@ class HostRunner(Runner):
         self.idle_argv = list(idle.get("last_step") or []) if isinstance(idle, dict) else []
         self.idle_after = float(idle.get("after", 120)) if isinstance(idle, dict) else 120.0
         self.idle_every = float(idle.get("every", 15)) if isinstance(idle, dict) else 15.0
+        # A turn that is still making progress should not be cut off at the
+        # deadline. `activity` names a probe -- a glob whose newest mtime
+        # moving, or a command that exits 0 -- that says the turn is still
+        # working; each time the deadline arrives with fresh activity the turn
+        # is given another `timeout` seconds, never past `activity_cap` from
+        # the turn's start. The cap is the only bound: absent a probe, or with
+        # a cap no larger than `timeout`, nothing extends and the turn ends as
+        # before. See "A turn that outlives its deadline but not its work".
+        act = c.get("activity") or {}
+        self.activity_glob = act.get("glob") if isinstance(act, dict) else None
+        self.activity_argv = list(act.get("command") or []) if isinstance(act, dict) else []
+        self.activity_cap = (float(c.get("activity_cap", self.timeout))
+                             if (self.activity_glob or self.activity_argv) else self.timeout)
         # Signal lines still to come for turns ended by idle_finish.
         self._late: dict[str, int] = {}
         # A host that compacts its own conversations should not have them
@@ -382,19 +423,100 @@ class HostRunner(Runner):
         except (OSError, subprocess.SubprocessError):
             pass
 
-    def _wait_lines(self, path: Path, more_than: int, timeout: float) -> bool:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+    def _wait_lines(self, path: Path, more_than: int, timeout: float,
+                    handle: dict | None = None) -> bool:
+        """Wait for a new signal line, up to `timeout`; the primer turn's
+        deadline is extended by the activity probe just as a delivered turn's
+        is. `handle`, when given, carries that turn's probe state across
+        deadline checks."""
+        h = handle if handle is not None else {"started": time.time(), "timeout": timeout}
+        while True:
             if len(self._lines(path)) > more_than:
                 return True
-            time.sleep(self.poll_seconds)
-        return False
+            if time.time() < h.get("deadline", h["started"] + timeout):
+                time.sleep(self.poll_seconds)
+                continue
+            # The clock ran out; only fresh activity, never the clock alone,
+            # buys another interval.
+            if not self._activity_extends(h):
+                return False
+
+    def _activity_probe(self) -> object:
+        """What the configured activity probe says now, or None when there is
+        no probe to ask. A glob yields the newest mtime among its matches (`**`
+        is recursive); a command yields True when it exits 0. A relative glob
+        is taken under the team directory."""
+        if self.activity_argv:
+            try:
+                r = subprocess.run(self.activity_argv, capture_output=True, text=True,
+                                   timeout=self.start_timeout, env=self._env(""))
+                return r.returncode == 0
+            except (OSError, subprocess.SubprocessError) as e:
+                self._activity_error(str(e))
+                return None
+        if self.activity_glob:
+            pattern = self.activity_glob
+            if not Path(pattern).is_absolute():
+                pattern = str(self.team_dir / pattern)
+            try:
+                mtimes = [Path(p).stat().st_mtime
+                          for p in glob.glob(pattern, recursive=True)
+                          if Path(p).exists()]
+                return max(mtimes) if mtimes else None
+            except OSError as e:
+                self._activity_error(str(e))
+                return None
+        return None
+
+    def _activity_error(self, message: str) -> None:
+        """A probe that cannot run is not activity; say so once, not every
+        poll, so a misconfigured probe is visible without flooding the log."""
+        if getattr(self, "_activity_failed", False):
+            return
+        self._activity_failed = True
+        try:
+            self.observer.record_event("host_activity", error=message[:300])
+        except Exception:
+            pass
+
+    def _activity_seed(self, handle: dict) -> None:
+        """Record the probe's state at the turn's start, so "changed since the
+        last look" means since the turn began -- not "the file happened to
+        exist" at the first deadline."""
+        if self.activity_glob:
+            handle["activity_sig"] = self._activity_probe()
+
+    def _activity_extends(self, handle: dict) -> bool:
+        """Whether fresh activity buys `handle` another interval before its
+        deadline, and the turn is still under `activity_cap` from its start.
+        A glob extends when its newest mtime has moved since the turn began; a
+        command extends whenever it exits 0, a direct "still busy" each look.
+        The cap, not the clock, is what ends a turn whose work never stops."""
+        if not (self.activity_glob or self.activity_argv):
+            return False
+        now = time.time()
+        if now >= handle["started"] + self.activity_cap:
+            return False
+        sig = self._activity_probe()
+        if sig is None:
+            return False
+        fresh = (sig is True) if self.activity_argv else (sig != handle.get("activity_sig"))
+        if not fresh:
+            return False
+        handle["activity_sig"] = sig
+        # Never schedule past the cap: the next deadline is the sooner of a
+        # fresh interval and the cap itself, so a turn stopped exactly at the
+        # cap, not up to a `timeout` beyond it.
+        handle["deadline"] = min(now + handle.get("timeout", self.timeout),
+                                 handle["started"] + self.activity_cap)
+        return True
 
     # --- the turn ---------------------------------------------------------
 
     def begin(self, agent: str, message: str) -> dict:
         t0 = time.monotonic()
         handle = {"agent": agent, "started": time.time(), "timeout": self.timeout}
+        self._activity_seed(handle)
         try:
             conv = self.conversation_id(agent)
             if conv is None:
@@ -408,7 +530,11 @@ class HostRunner(Runner):
                 # The turn's own timeout, not start_timeout: a host that
                 # initialises its tool servers synchronously spends that on
                 # the first turn, and start_timeout bounds commands, not turns.
-                if not self._wait_lines(signal, 0, self.timeout):
+                # Its own probe state: the primer turn is bounded on its own
+                # clock and cap, not the delivered turn's.
+                primer = {"started": time.time(), "timeout": self.timeout}
+                self._activity_seed(primer)
+                if not self._wait_lines(signal, 0, self.timeout, primer):
                     raise RuntimeError("the primer turn never ended; is the stop "
                                        f"hook writing to {signal}?")
                 self._seen[conv] = len(self._lines(signal))
@@ -447,7 +573,9 @@ class HostRunner(Runner):
                 except Exception:
                     pass
                 return ""
-            if time.time() - handle["started"] < handle.get("timeout", self.timeout):
+            if time.time() < handle.get("deadline", handle["started"] + handle.get("timeout", self.timeout)):
+                return None
+            if self._activity_extends(handle):
                 return None
             # Cancel on timeout: a turn that outlives its clock kept executing
             # and overwrote another agent's files.
