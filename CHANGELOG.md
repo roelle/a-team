@@ -7,6 +7,15 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.53.0] - 2026-12-15
+
+### Added
+- **`@` autocomplete offers the roster's people**, by name, found by any of
+  their handles, and offers the operator to someone on a link of their own.
+  It offered only agents, `@here` and `@all`. The chat state carries
+  `people`, and the suggestions are one function, `mentionOptions`, in
+  `common.js`.
+
 ## [4.52.0] - 2026-12-15
 
 ### Added
@@ -2563,7 +2572,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.52.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.53.0...HEAD
+[4.53.0]: https://github.com/roelle/a-team/compare/v4.52.0...v4.53.0
 [4.52.0]: https://github.com/roelle/a-team/compare/v4.51.0...v4.52.0
 [4.51.0]: https://github.com/roelle/a-team/compare/v4.50.0...v4.51.0
 [4.50.0]: https://github.com/roelle/a-team/compare/v4.49.0...v4.50.0

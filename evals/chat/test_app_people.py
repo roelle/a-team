@@ -7,7 +7,9 @@ do neither.
 """
 import http.client
 import json
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -171,6 +173,39 @@ def test_the_operator_keeps_the_roster_people_and_their_links_in_admin(server):
     admin = call(port, "GET", "/api/admin?team=demo", token=op)[1]
     assert admin["people"] == [] and admin["links"] == ["Claude"]
     assert person(action="unlink", name="Claude")[0] == 200 and people.names() == []
+
+
+def mention_options(state, q):
+    if not shutil.which("node"):
+        pytest.skip("needs node")
+    common = Path(__file__).resolve().parents[2] / "ateam/chat/static/common.js"
+    prog = (f"const vm = require('vm'), fs = require('fs');"
+            f"const ctx = {{ localStorage: {{ getItem: () => null, setItem() {{}} }},"
+            f" document: {{ addEventListener() {{}}, documentElement: {{ dataset: {{}} }} }}, Intl }};"
+            f"vm.createContext(ctx);"
+            f"vm.runInContext(fs.readFileSync({json.dumps(str(common))}, 'utf8')"
+            f" + ';globalThis.__out = mentionOptions(' + {json.dumps(json.dumps(state))} + ', '"
+            f" + {json.dumps(json.dumps(q))} + ').map((o) => o.handle);', ctx);"
+            f"process.stdout.write(JSON.stringify(ctx.__out));")
+    out = subprocess.run(["node", "-e", prog], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_roster_people_are_offered_at_an_at(server):
+    app, port, td, _ = server
+    doc = json.loads((td / "roster.json").read_text())
+    doc.update(people=[{"name": "Claude", "handles": ["duet"], "about": "Matt's colleague"}],
+               operator={"name": "Matt", "handles": ["roellem"]})
+    (td / "roster.json").write_text(json.dumps(doc))
+    state = call(port, "GET", "/api/state?team=demo", token=app.token)[1]
+    assert state["people"] == [{"id": "claude", "name": "Claude", "handles": ["duet", "Claude"],
+                                "about": "Matt's colleague"}]
+    assert mention_options(state, "cl") == ["Claude"]
+    assert mention_options(state, "du") == ["Claude"], "found by any handle, offered by name"
+    assert "coder" in mention_options(state, "co")
+    assert mention_options(state, "ro") == [], "the operator need not @ themselves"
+    assert mention_options({**state, "member": True}, "ro") == ["Matt"]
 
 
 def test_the_command_line(capsys):

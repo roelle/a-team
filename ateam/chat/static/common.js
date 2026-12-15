@@ -298,3 +298,19 @@ function renderNav(current, team, onPrefs) {
     + `<button class="icon top-icon nav-prefs" title="Preferences: time zone, clock, colors, go links">⚙</button>`;
   el.querySelector(".nav-prefs").onclick = () => openPrefs(onPrefs);
 }
+
+// What "@q" offers, from the state: agents by alias or name (a name also
+// matches past a team prefix), the roster's people by any handle, the
+// operator to someone on a link of their own, then @here and @all.
+function mentionOptions(state, q) {
+  q = String(q || "").toLowerCase();
+  const parts = (n) => n.toLowerCase().split(/(?=[-_.])/).map((_, i, ps) => ps.slice(i).join("").replace(/^[-_.]/, ""));
+  const op = state.operator || {};
+  const opHandle = op.handles?.find((h) => h.toLowerCase() === (op.name || "").toLowerCase()) || op.handles?.[0];
+  return [...(state.agents || []).map((a) => ({ handle: a.alias || a.name, hint: a.alias ? a.name : "", keys: [...parts(a.name), ...(a.alias ? [a.alias.toLowerCase()] : [])] })),
+          ...(state.people || []).map((p) => ({ handle: p.name, hint: p.about || "not an agent", keys: p.handles.map((h) => h.toLowerCase()) })),
+          ...(state.member && opHandle ? [{ handle: opHandle, hint: "the operator", keys: op.handles.map((h) => h.toLowerCase()) }] : []),
+          { handle: "here", hint: "everyone in this channel", keys: ["here"] },
+          { handle: "all", hint: "the whole team", keys: ["all"] }]
+    .filter((o) => o.keys.some((k) => k.startsWith(q)));
+}

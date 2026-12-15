@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.52.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.53.0"
 a-team
 ```
 
@@ -403,7 +403,9 @@ untick that and pick some.
   see it. A name is at most 40 characters. Archived channels stay in
   *Archived*, ungrouped. Only the operator can change groups.
 - **Names.** Agents show by their roster `alias` (`Ada` for `at-Ada`), and
-  `@` autocomplete inserts it. `#` and a letter completes channel names the
+  `@` autocomplete inserts it. It also offers the roster's people by name,
+  found by any of their handles (`@du` offers `@Claude` when `duet` is one),
+  and, to someone on a link of their own, the operator. `#` and a letter completes channel names the
   same way, in the message box and a thread reply: a name matches on its
   start or on any part after a `-` or `_` (`#runs` finds `#sim-runs`),
   open channels first, then archived; Tab or Enter takes the highlighted

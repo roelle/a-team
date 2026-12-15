@@ -1281,16 +1281,9 @@ function mentionSuggest() {
   }
   const m = before.match(/(?:^|\s)@([\w-]*)$/);
   if (!m) return box.classList.add("hidden");
-  // "@Ada" offers at-Ada: a name matches on its start or on any part after a
-  // team prefix, ignoring case, as a-team resolves it.
-  // An agent is offered by its alias (inserted as @alias) and found by
-  // either; a name also matches past a team prefix.
-  const q = m[1].toLowerCase();
-  const parts = (n) => n.toLowerCase().split(/(?=[-_.])/).map((_, i, ps) => ps.slice(i).join("").replace(/^[-_.]/, ""));
-  const opts = [...S.state.agents.map((a) => ({ handle: a.alias || a.name, hint: a.alias ? a.name : "", keys: [...parts(a.name), ...(a.alias ? [a.alias.toLowerCase()] : [])] })),
-                { handle: "here", hint: "everyone in this channel", keys: ["here"] },
-                { handle: "all", hint: "the whole team", keys: ["all"] }]
-    .filter((o) => o.keys.some((k) => k.startsWith(q)));
+  // "@Ada" offers at-Ada, and "@cl" offers a person whose handle starts so
+  // (mentionOptions, in common.js).
+  const opts = mentionOptions(S.state, m[1]);
   if (!opts.length) return box.classList.add("hidden");
   box.innerHTML = opts.map((o, i) => `<div class="item ${i ? "" : "sel"}" data-name="${esc(o.handle)}">@${esc(o.handle)}
     <span class="k">${esc(o.hint)}</span></div>`).join("");

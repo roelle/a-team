@@ -208,6 +208,8 @@ class App:
                 "my_handles": sorted(handles),
                 "needs_you": rec.needs_you(),
                 "agents": agents, "channels": rec.channels(),
+                "people": [{k: p[k] for k in ("id", "name", "handles", "about")}
+                           for p in roster_lib.people(rec.roster())],
                 "conversations": rec.conversations(), "tasks": self.tasks(team)[:300],
                 "supervisor": sup, "stopped": rec.stopped(),
                 "reply_counts": rec.reply_counts(), "avatars": rec.avatars(),
