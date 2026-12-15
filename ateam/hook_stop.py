@@ -95,6 +95,17 @@ def line_for(payload: dict) -> dict | None:
 
 
 def main() -> int:
+    try:
+        return _write()
+    finally:
+        # A host that waits for the hook's answer gets one on every path,
+        # a written line or not (a preset's "stop_allow_json").
+        from . import host_preset
+        if host_preset.load().get("stop_allow_json"):
+            print(json.dumps({"decision": "allow"}))
+
+
+def _write() -> int:
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw) if raw.strip() else {}
@@ -117,7 +128,8 @@ def main() -> int:
     # What the payload did not carry, from the host's transcript (a preset:
     # ateam.host_preset). The payload wins where it has a figure.
     from . import host_preset
-    for k, v in host_preset.transcript_fields(host_preset.load(), conv).items():
+    preset = host_preset.load()
+    for k, v in host_preset.transcript_fields(preset, conv).items():
         line.setdefault(k, v)
     path = signal_file(conv)
     if path is None:

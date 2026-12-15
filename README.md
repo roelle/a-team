@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.50.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.51.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.50.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.51.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -1038,6 +1038,16 @@ preset (`ateam/host_preset.py`) that the host's adapter ships.
   `parentConversationId`-style keys are followed even without a preset.
 - `"allow_json": false` prints nothing on an allowed call, and
   `"exit_zero": true` answers a refusal with exit 0 and the JSON deny.
+- `turn` (`{"user": {"path": "type", "equals": "user"}, "sum":
+  ["output_tokens"]}`) takes a turn as the transcript lines since the last
+  user input. Fields named in `sum` are added up over its steps (a
+  multi-step response writes a line per step), and the rest come from its
+  latest line. `"stop_allow_json": true` makes `hook_stop` answer
+  `{"decision": "allow"}` on every call.
+- `step_envelope` is how `hook_step` hands a note to the host: any JSON, with
+  every `"{text}"` string replaced by the note, such as
+  `{"injectSteps": [{"ephemeralMessage": {"content": "{text}"}}]}`. The
+  default is agy's `systemMessage`.
 
 A verb that fails is recorded as a `host_verb` event, and the turn goes
 on. With `judge`, a team on any host judges with the host's own model and
@@ -2767,7 +2777,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.50.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.51.0"
 python -m ateam.supervisor --version
 ```
 

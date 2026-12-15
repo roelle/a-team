@@ -13,7 +13,8 @@ in the conversation, or {} when nothing is:
     {"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}
 
 A system message, because agy keeps it in the conversation; an ephemeral one
-would be gone if the model's next step was spent on something else.
+would be gone if the model's next step was spent on something else. Another
+host's shape is a preset's "step_envelope" (ateam.host_preset).
 
 `tool` reads the call as ateam.hook_pre_tool_use does, and how it went from
 whichever of these the host sends:
@@ -67,7 +68,10 @@ def run(event: str, payload: dict) -> dict:
         return {}
     note = "\n\n".join(x for x in (steer.take_notes(team_dir, agent),
                                     direct(team_dir, agent)) if x)
-    return {"injectSteps": [{"systemMessage": {"systemMessage": note}}]} if note else {}
+    if not note:
+        return {}
+    from . import host_preset
+    return host_preset.envelope(host_preset.load(), note)
 
 
 DIRECT = "direct_turns.json"

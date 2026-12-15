@@ -7,6 +7,24 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.51.0] - 2026-12-15
+
+### Added
+- **Two more things a host preset can say** (from downstream, unblocking
+  about 300 lines of their hook code).
+  - **`turn`** sums a turn's steps. `{"user": {"path", "equals" | "in"},
+    "sum": [fields]}` takes a turn as the transcript lines since the last
+    user input. The fields named in `sum` are added up over all of them, so
+    a multi-step response, which writes a line per step, reports the whole
+    turn. The other fields and the model come from the turn's latest line
+    that has them.
+  - **`"stop_allow_json": true`** makes `hook_stop` print
+    `{"decision": "allow"}` on every call, for a host that waits for an
+    answer, written line or not.
+  - **`step_envelope`** chooses how `hook_step` injects a note: any JSON
+    whose `"{text}"` strings are replaced by the note, an ephemeral message
+    for example. The default is agy's `systemMessage`, as before.
+
 ## [4.50.0] - 2026-12-15
 
 theseus's, reviewed by its qa (which found a cross-team memory leak and a
@@ -2533,7 +2551,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.50.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.51.0...HEAD
+[4.51.0]: https://github.com/roelle/a-team/compare/v4.50.0...v4.51.0
 [4.50.0]: https://github.com/roelle/a-team/compare/v4.49.0...v4.50.0
 [4.49.0]: https://github.com/roelle/a-team/compare/v4.48.0...v4.49.0
 [4.48.0]: https://github.com/roelle/a-team/compare/v4.47.0...v4.48.0

@@ -43,8 +43,8 @@ def host(tmp_path):
     return td, signals, env, preset
 
 
-def run(module, payload, env):
-    return subprocess.run([sys.executable, "-m", module], input=json.dumps(payload),
+def run(module, payload, env, *args):
+    return subprocess.run([sys.executable, "-m", module, *args], input=json.dumps(payload),
                           capture_output=True, text=True, env=env, cwd=ROOT)
 
 
@@ -81,6 +81,54 @@ def test_the_preset_sets_how_the_hook_answers(host):
     no = run("ateam.hook_pre_tool_use", {"conversation_id": "conv-1", "tool_name": "delete_file",
                                          "tool_input": {}}, env)
     assert no.returncode == 0 and json.loads(no.stdout.splitlines()[0])["decision"] == "deny"
+
+
+def test_a_turns_steps_are_summed_since_the_last_user_input(host):
+    """Downstream: a multi-step response writes one line per step, and the
+    last line holds only its own step's output."""
+    td, signals, env, preset = host
+    log = Path(json.loads(preset.read_text())["transcript"]["path"].replace("{conversation}", "conv-2").replace("*", "t"))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    lines = [{"type": "user", "text": "first ask"},
+             {"type": "assistant", "usage": {"output": 999, "context_window_used": 10}},
+             {"type": "user", "text": "second ask"},
+             {"type": "assistant", "usage": {"input": 5, "output": 30, "context_window_used": 40_000},
+              "model": {"id": "lsp-fast"}},
+             {"type": "tool", "result": "ok"},
+             {"type": "assistant", "usage": {"input": 7, "output": 12, "context_window_used": 41_000}}]
+    log.write_text("".join(json.dumps(l) + "\n" for l in lines))
+    doc = json.loads(preset.read_text())
+    doc.update(turn={"user": {"path": "type", "equals": "user"}, "sum": ["output_tokens", "input_tokens"]},
+               stop_allow_json=True)
+    preset.write_text(json.dumps(doc))
+    r = run("ateam.hook_stop", {"conversation_id": "conv-2"}, env)
+    assert json.loads(r.stdout) == {"decision": "allow"}
+    line = json.loads((signals / "conv-2.jsonl").read_text().splitlines()[-1])
+    assert line["output_tokens"] == 42 and line["input_tokens"] == 12      # this turn's steps only
+    assert line["context_tokens"] == 41_000 and line["model"] == "lsp-fast"
+    r = run("ateam.hook_stop", {}, env)                       # nothing to write, still answered
+    assert json.loads(r.stdout) == {"decision": "allow"}
+
+
+def test_the_preset_chooses_how_a_note_is_injected(host, tmp_path):
+    td, _, env, preset = host
+    (td / "inflight.json").write_text(json.dumps({"coder": {"ts": "T1", "msgs": []}}))
+    sys.path.insert(0, str(ROOT))
+    from ateam import steer
+    os.environ["ATEAM_TEAM_DIR"] = str(td)
+    try:
+        steer.leave_note(td, "coder", "T1", "first note")
+        r = run("ateam.hook_step", {"conversation_id": "conv-1"}, {**env, "ATEAM_HOST_PRESET": ""}, "model")
+        assert json.loads(r.stdout) == {"injectSteps": [{"systemMessage": {"systemMessage": "first note"}}]}
+        doc = json.loads(preset.read_text())
+        doc["step_envelope"] = {"injectSteps": [{"ephemeralMessage": {"content": "{text}", "role": "system"}}]}
+        preset.write_text(json.dumps(doc))
+        steer.leave_note(td, "coder", "T1", "second note")
+        r = run("ateam.hook_step", {"conversation_id": "conv-1"}, env, "model")
+        assert json.loads(r.stdout) == {"injectSteps": [{"ephemeralMessage": {"content": "second note",
+                                                                               "role": "system"}}]}
+    finally:
+        os.environ.pop("ATEAM_TEAM_DIR", None)
 
 
 if __name__ == "__main__":
