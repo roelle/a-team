@@ -129,14 +129,16 @@ def check_args(tools: list[dict], name: str, args: dict) -> dict:
 
 
 def _held(name: str, args: dict) -> str:
-    """A team tool's call held for what its agent has on it (ateam.triggers):
-    here, it holds on a host with no pre-tool hook of its own."""
+    """A team tool's call refused or held by the team's validators
+    (ateam.gate), or held for what its agent has on it (ateam.triggers):
+    here, so both hold on a host with no pre-tool hook of its own."""
     agent = os.environ.get("ATEAM_AGENT", "")
     if not agent:
         return ""
     try:
-        from . import scope, triggers
-        return triggers.hold(scope.team_dir(os.environ.get("ATEAM_TEAM_DIR")), agent, name, args)
+        from . import gate, scope, triggers
+        td = scope.team_dir(os.environ.get("ATEAM_TEAM_DIR"))
+        return gate.check(td, agent, name, args) or triggers.hold(td, agent, name, args)
     except Exception:
         return ""
 

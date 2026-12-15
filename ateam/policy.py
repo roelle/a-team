@@ -66,6 +66,17 @@ Team-wide, under "policy" (each also accepted per agent):
     "refuse_partial_images": false             let file tools read an image that
                                                is still being written (refused
                                                by default; see below)
+    "command_rules": [{"program": "git", "deny": ["push"], "allow": [...],
+                        "message": "..."}]   per-program subcommands refused
+    "mcp_server_tools": {"github": {"disabled": [...]}, "jira": {"enabled": [...]}}
+                                               which MCP tools an agent may call,
+                                               by generic call or flattened name
+    "read_exceptions":  [...]                  paths under refuse_paths it may read
+    "readable_team_files": ["NORMS.md"]        team-directory files file tools may
+                                               read (team-wide only)
+
+Validators -- a team's own commands, run on a call before it does -- are
+the roster's "validators"; see ateam/gate.py.
 
 ## Paths
 
@@ -287,6 +298,11 @@ _REDIRECT = re.compile(r"(?:^|[^<>&0-9])(?:[0-9]|&)?>>?\|?\s*(\S+)")
 _COPYLIKE = {"cp", "mv", "rsync", "install", "ln", "scp"}
 _TOUCHES = {"rm", "rmdir", "unlink", "touch", "mkdir", "chmod", "chown", "truncate",
             "shred", "tee"}
+#: Programs whose -o is a switch, not an output file.
+_NO_OUTPUT_FLAG = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "ps", "git", "jq", "find",
+                   "xargs", "mount", "ssh", "scp", "sftp", "sshfs", "head", "tail", "cut",
+                   "tr", "uniq", "wc", "du", "df", "cat", "echo", "printf", "awk", "sed",
+                   "set", "test", "[", "lsof", "netstat", "ss", "top", "less", "more"}
 
 
 def _written_by(cmd: str, cwd: str = "") -> list[Path]:
@@ -301,6 +317,7 @@ def _written_by(cmd: str, cwd: str = "") -> list[Path]:
     """
     import shlex
     home = str(Path.home())
+    here = cwd
 
     def norm(word: str) -> Path | None:
         w = word.strip("'\"")
@@ -311,9 +328,9 @@ def _written_by(cmd: str, cwd: str = "") -> list[Path]:
             w = home + w[1:]
         p = Path(w)
         if not p.is_absolute():
-            if not cwd:
+            if not here:
                 return None
-            p = Path(cwd) / p
+            p = Path(here) / p
         try:
             return p.resolve()
         except (OSError, RuntimeError):
@@ -335,11 +352,31 @@ def _written_by(cmd: str, cwd: str = "") -> list[Path]:
         if not words:
             continue
         prog, args = Path(words[0]).name, words[1:]
+        if prog in ("cd", "pushd"):
+            # `cd ../other && cmd -o x` writes in ../other: the rest of the
+            # command runs where it moved to (downstream ask #26).
+            dest = norm(args[0]) if args and args[0] != "-" else (Path(home) if not args else None)
+            here = str(dest) if dest is not None else here
+            continue
         if prog in ("sh", "bash", "zsh") and "-c" in args:
             i = args.index("-c")
             if i + 1 < len(args):
-                out += _written_by(args[i + 1], cwd)
+                out += _written_by(args[i + 1], here)
             continue
+        if prog not in _NO_OUTPUT_FLAG:
+            # -o FILE, --output FILE, --output=FILE: what compilers,
+            # downloaders, sort and their kind write to.
+            for i, a in enumerate(args):
+                if a in ("-o", "--output") and i + 1 < len(args):
+                    out += [p for p in [norm(args[i + 1])] if p is not None]
+                elif a.startswith("--output="):
+                    out += [p for p in [norm(a.split("=", 1)[1])] if p is not None]
+        if prog == "patch":
+            for i, a in enumerate(args):
+                if a in ("-d", "--directory") and i + 1 < len(args):
+                    out += [p for p in [norm(args[i + 1])] if p is not None]
+                elif a.startswith("--directory="):
+                    out += [p for p in [norm(a.split("=", 1)[1])] if p is not None]
         plain = [a for a in args if not a.startswith("-")]
         if prog in _COPYLIKE:
             if "-t" in args and args.index("-t") + 1 < len(args):
@@ -359,6 +396,90 @@ def _written_by(cmd: str, cwd: str = "") -> list[Path]:
             targets = []
         out += [p for p in map(norm, targets) if p is not None]
     return out
+
+
+def read_exceptions(agent: str, roster: dict) -> list[Path]:
+    """Paths under refuse_paths this agent may still read (its roster entry's,
+    or the team's, "read_exceptions"): a reviewer that needs the answer key
+    the implementers may not see. Writes there stay refused."""
+    entry = _entry(roster, agent)
+    raw = list(entry.get("read_exceptions") or []) + \
+        list((roster.get("policy") or {}).get("read_exceptions") or [])
+    return [Path(str(r)).expanduser().resolve() for r in raw if r]
+
+
+def _readable_team_files(roster: dict, team_dir: Path) -> list[Path]:
+    """Files in the team directory a file tool may read ("readable_team_files",
+    globs relative to it): NORMS.md, say. The rest of the record stays the
+    servers' to read and write."""
+    pats = (roster.get("policy") or {}).get("readable_team_files") or []
+    out: list[Path] = []
+    for pat in pats:
+        out += [p.resolve() for p in team_dir.glob(str(pat)) if p.is_file()]
+    return out
+
+
+def _mcp_target(name: str, args: dict, servers: list[str]) -> tuple[str | None, str | None]:
+    """(server, tool) an MCP call reaches: from a generic call's arguments
+    (call_mcp_tool and its kind), else from a flattened name --
+    mcp__<server>__<tool>, mcp_<server>_<tool> or <server>_<tool> -- for a
+    server the roster names."""
+    server = next((str(args[k]) for k in ("ServerName", "server_name", "serverName", "server",
+                                          "mcp_server", "mcpServer") if args.get(k)), None)
+    tool = next((str(args[k]) for k in ("ToolName", "tool_name", "toolName", "tool")
+                 if isinstance(args.get(k), str) and args.get(k)), None)
+    if server and tool:
+        return server, tool
+    for s in sorted(servers, key=len, reverse=True):
+        for prefix in (f"mcp__{s}__", f"mcp_{s}_", f"{s}_"):
+            if name.startswith(prefix) and len(name) > len(prefix):
+                return s, name[len(prefix):]
+    return None, None
+
+
+def _command_rule(cmd: str, rules: list) -> str | None:
+    """Per-program subcommand rules ("command_rules"): [{"program": "git",
+    "deny": ["push", "tag"], "allow": [...], "message": "..."}]. A segment
+    running `program` whose subcommand starts with a denied one, or with none
+    of the allowed ones when "allow" is given, is refused."""
+    import shlex
+    rules = [r for r in rules if isinstance(r, dict) and r.get("program")]
+    if not rules or not cmd:
+        return None
+    for seg in _SEGMENT.split(cmd):
+        try:
+            words = shlex.split(_REDIRECT.sub(" ", seg))
+        except ValueError:
+            words = seg.split()
+        while words and ("=" in words[0] and not words[0].startswith("-")
+                         or words[0] in ("sudo", "env", "nohup", "setsid", "time", "exec")):
+            words = words[1:]
+        if not words:
+            continue
+        prog, rest = Path(words[0]).name, words[1:]
+        sub, skip = [], False
+        for w in rest:
+            if skip:
+                skip = False
+                continue
+            if w in ("-C", "-c", "--git-dir", "--work-tree", "-R", "--repo"):
+                skip = True             # a global option and its value
+                continue
+            if not w.startswith("-"):
+                sub.append(w)
+        said = " ".join(sub)
+        for r in rules:
+            if Path(str(r["program"])).name != prog:
+                continue
+            starts = lambda s: said == s or said.startswith(s + " ")
+            hit = next((d for d in r.get("deny") or [] if starts(str(d))), None)
+            allow = r.get("allow")
+            if hit is None and isinstance(allow, list) and not any(starts(str(a)) for a in allow):
+                hit = said or "(none)"
+            if hit is not None:
+                why = r.get("message") or "this team does not let agents run it"
+                return f"[refused: `{prog} {hit}` is not for you to run: {why}]"
+    return None
 
 
 def write_roots(agent: str, roster: dict) -> list[Path] | None:
@@ -591,6 +712,16 @@ def check_tool_policy(agent: str, tool: str, args: dict | None,
                     f"{', '.join(allowed_servers) or 'none'} (roster "
                     f"allowed_mcp_servers), not '{server}']")
 
+    mst = entry.get("mcp_server_tools", (roster.get("policy") or {}).get("mcp_server_tools"))
+    if isinstance(mst, dict) and mst and name not in TEAM_TOOLS:
+        server, tool = _mcp_target(name, args, [str(k) for k in mst])
+        rule = mst.get(server) if server is not None else None
+        if isinstance(rule, dict) and tool:
+            enabled, disabled = rule.get("enabled"), rule.get("disabled") or []
+            if tool in disabled or (isinstance(enabled, list) and tool not in enabled):
+                return (f"[refused: {server}'s {tool} is not enabled for {agent} on this "
+                        f"team (roster mcp_server_tools)]")
+
     written: list[Path] = []
     if name not in TEAM_TOOLS:
         if SHELL_TOOL.search(name):
@@ -652,9 +783,15 @@ def check_tool_policy(agent: str, tool: str, args: dict | None,
                 why = (rule.get("message") if isinstance(rule, dict) else None) or \
                     "this team does not let agents run it"
                 return f"[refused: commands matching '{pattern}' are not for you to run: {why}]"
+        refusal = _command_rule(cmd, _patterns(roster, entry, "command_rules"))
+        if refusal:
+            return refusal
         refused = refused_paths(agent, roster) + _raw_refused(roster, entry)
         named = (_refused_path_in_command(cmd, refused)
                  or _refused_word(cmd, str(args.get("Cwd") or args.get("cwd") or ""), refused))
+        if named and _within(Path(named), read_exceptions(agent, roster)) \
+                and not any(_within(p, [Path(named)]) for p in written):
+            named = None                # read here allowed, and nothing written there
         if named:
             return (f"[refused: this command names {named}, which this team's "
                     f"agents may not touch (policy refuse_paths). Reach it "
@@ -678,11 +815,28 @@ def check_tool_policy(agent: str, tool: str, args: dict | None,
                         f"rejected. Wait for whatever writes it to finish, then "
                         f"read it again]")
 
+    refusal = _path_rules(agent, name, args, roster, entry, team_dir, check_paths)
+    if refusal:
+        return refusal
+    # A team's own checks (ateam.gate) last: the built-in rules are cheaper,
+    # and a team tool is gated in its server instead.
+    if name not in TEAM_TOOLS and team_dir:
+        from . import gate
+        return gate.check(team_dir, agent, name, args, roster)
+    return None
+
+
+def _path_rules(agent: str, name: str, args: dict, roster: dict, entry: dict,
+                team_dir, check_paths: bool) -> str | None:
     if check_paths and name not in TEAM_TOOLS and FILE_TOOL.search(name):
         paths = _paths_in(args)
         denied = refused_paths(agent, roster)
+        reading = not WRITE_TOOL.search(name)
+        excepted = read_exceptions(agent, roster) if reading else []
         for p in paths:
             hit = next((d for d in denied if p == d or d in p.parents), None)
+            if hit and _within(p, excepted):
+                continue                # this agent may read it (read_exceptions)
             if hit:
                 return (f"[refused: {p} is under {hit}, which this team's file "
                         f"tools may not touch (policy refuse_paths). Reach it "
@@ -690,9 +844,12 @@ def check_tool_policy(agent: str, tool: str, args: dict | None,
         roots = allowed_roots(agent, roster, team_dir)
         if roots is not None:
             td = Path(team_dir).expanduser().resolve() if team_dir else None
+            readable = _readable_team_files(roster, td) if reading and td is not None else []
             for p in paths:
                 inside = any(p == r or r in p.parents for r in roots)
                 in_record = td is not None and (p == td or td in p.parents)
+                if in_record and p in readable:
+                    continue            # the team lets agents read this file
                 if in_record or not inside:
                     return (f"[refused: {p} is outside {agent}'s workspaces "
                             f"({', '.join(str(r) for r in roots[:3])}"

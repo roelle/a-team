@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.41.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.42.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.41.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.42.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -603,6 +603,51 @@ after the end marker is legal there (a phone's motion photo). `"policy":
 {"refuse_partial_images": false}` turns it off. The generic hook accepts
 the nested `toolCall`/`conversationId` payload shape too and answers
 `{"decision": "deny"|"allow", "reason"}`.
+
+**More rules on the same gate** (downstream asks #27 and #26):
+- `"command_rules": [{"program": "git", "deny": ["push", "tag"], "allow":
+  [...], "message": "..."}]` refuses a program's subcommands. `git -C repo
+  push` counts as `git push`; with `allow`, anything not listed is refused.
+- `"mcp_server_tools": {"github": {"disabled": ["delete_repo"]}, "jira":
+  {"enabled": ["get_issue"]}}` holds for a generic MCP call
+  (`call_mcp_tool` with server and tool) and for flattened names
+  (`mcp_github_delete_repo`, `mcp__github__delete_repo`,
+  `github_delete_repo`) alike.
+- The shell write parser follows `cd` across a command, and sees `-o FILE`,
+  `--output FILE` and `--output=FILE` (except for programs whose `-o` is a
+  switch, like grep and ls), and `patch -d DIR`, as writes. So `cd ../qa &&
+  cc -o x main.c` is refused when `../qa` is another agent's workspace.
+- `"read_exceptions": [...]` (per agent, or team-wide) lets an agent read
+  under `refuse_paths`, a reviewer reading the answer key for example; its
+  writes there stay refused. `"readable_team_files": ["NORMS.md"]` lets file
+  tools read those files in the team directory, which is otherwise the
+  servers' alone.
+
+Each goes in an agent's entry or team-wide under `"policy"`, like the rest.
+
+**Validators** (downstream ask #29) are a team's own checks, run before the
+call. Shell parsing will never be complete, and a team knows rules no
+platform can:
+
+```json
+"validators": [{"tools": ["post_to_channel", "Bash"], "cli_regex": "^git push",
+                "resolve_file_refs": true, "command": ["python3", "/srv/checks/style.py"]}]
+```
+
+The call goes to the command as JSON on stdin (`agent`, `tool`, `args`,
+`cwd`, `team_dir`, and with `resolve_file_refs`, `files` holding the
+contents of the files it names).
+- **Exit 0** lets it run.
+- **Exit 1** refuses it, and stdout is the reason the agent sees.
+- **`{"hold": true, "note": "..."}` on stdout** holds it once with the note,
+  as a memory trigger does, and the same call made again goes through.
+- **Anything else** (another exit code, a crash, a timeout over 30 s) is a
+  `validator_error` event, and the call goes ahead: a broken check does not
+  stop the team.
+
+Team tools are checked inside their MCP server, so validators hold on every
+host. Other tools are checked wherever the policy is asked: the generic
+hook, the OpenCode plugin, and the Claude runner.
 
 ## Reactive teamwork (no human polling)
 
@@ -2599,7 +2644,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.41.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.42.0"
 python -m ateam.supervisor --version
 ```
 

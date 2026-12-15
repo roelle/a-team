@@ -7,6 +7,44 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.42.0] - 2026-12-15
+
+### Added
+- **Validators: a team's own checks before a tool call** (downstream ask
+  #29, `ateam/gate.py`). A roster `"validators"` entry names `tools`
+  (fnmatch patterns over a-team's or a harness's tool names), an optional
+  `cli_regex` over a shell command, an optional `resolve_file_refs`, and a
+  `command`. The command gets the call as JSON on stdin, with the named
+  files' contents when asked.
+  - Exit 0 allows the call.
+  - Exit 1 refuses it, and stdout is the reason the agent sees.
+  - `{"hold": true, "note": ...}` holds it once, the way a memory trigger
+    holds a call.
+  - Anything else is a `validator_error` event, and the call goes ahead.
+
+  Team tools are checked in their MCP server, so this holds on every host;
+  other tools are checked wherever `ateam.policy` is asked. Downstream's
+  acceptance test is adopted: a validator exiting 1 blocks a matching
+  `post_to_channel` and shows its message.
+- **Per-program subcommand rules and MCP tool lists** (#27).
+  `"command_rules"` refuses a program's subcommands (`git push`, with
+  global options like `-C` skipped), or everything but an `allow` list.
+  `"mcp_server_tools"` enabled and disabled lists hold for generic MCP
+  calls and for flattened `mcp_<server>_<tool>`, `mcp__<server>__<tool>`
+  and `<server>_<tool>` names.
+- **Read exceptions** (#26). `"read_exceptions"` lets an agent read under
+  `refuse_paths`, a reviewer reading an answer key for example; writes
+  there stay refused. `"readable_team_files"` lets file tools read named
+  files in the team directory.
+
+### Changed
+- **The shell write parser follows `cd`, and sees output flags** (#26).
+  `cd DIR` moves where the rest of the command writes. `-o FILE`,
+  `--output FILE` and `--output=FILE` are writes, except for programs whose
+  `-o` is a switch (grep, ls, ps, git, ...), and so is `patch -d DIR`.
+  Downstream's acceptance test is adopted: `cd ../other && cmd -o x` is
+  refused when `other` is another agent's workspace.
+
 ## [4.41.0] - 2026-12-15
 
 ### Added
@@ -2293,7 +2331,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.41.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.42.0...HEAD
+[4.42.0]: https://github.com/roelle/a-team/compare/v4.41.0...v4.42.0
 [4.41.0]: https://github.com/roelle/a-team/compare/v4.40.0...v4.41.0
 [4.40.0]: https://github.com/roelle/a-team/compare/v4.39.0...v4.40.0
 [4.39.0]: https://github.com/roelle/a-team/compare/v4.38.0...v4.39.0
