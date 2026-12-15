@@ -10,10 +10,29 @@
 // (ateam.runner_acp check -> ateam.policy), so it is the same rule every
 // other runtime applies.
 import { spawnSync } from "node:child_process"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 const KEYS = (process.env.ATEAM_STRIP_KEYS || "").split(",").filter(Boolean)
 
 export const AteamPolicy = async () => ({
+  // How full the conversation is after each model step. Over ACP, OpenCode
+  // reports it only when a turn ends, so a turn that ran 30 minutes to 102k
+  // tokens was never told to hand over; the runner reads this file instead
+  // (ateam.runner_acp, "handover").
+  event: async ({ event }) => {
+    const dir = process.env.ATEAM_TEAM_DIR, agent = process.env.ATEAM_AGENT
+    const part = event?.type === "message.part.updated" ? event.properties?.part : null
+    if (!dir || !agent || part?.type !== "step-finish" || !part.tokens) return
+    const t = part.tokens
+    const used = (t.input || 0) + (t.cache?.read || 0) + (t.cache?.write || 0)
+    if (!used) return
+    try {
+      mkdirSync(join(dir, "acp_context"), { recursive: true })
+      writeFileSync(join(dir, "acp_context", `${agent}.json`),
+        JSON.stringify({ session: part.sessionID, used, ts: Date.now() / 1000 }))
+    } catch {}
+  },
   "tool.execute.before": async (input, output) => {
     const agent = process.env.ATEAM_AGENT
     const python = process.env.ATEAM_PYTHON_BIN

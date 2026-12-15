@@ -249,6 +249,33 @@ def test_a_new_conversation_that_grows_past_the_limit_in_its_first_turn_hands_ov
     assert (team / "handovers" / "coder.json").exists() and r.conversation_id("coder") is None
 
 
+def test_the_plugins_step_by_step_context_cuts_a_long_turn_where_it_stands(team):
+    """ACP reports the context only when a turn ends: a turn that ran 30
+    minutes to 102k tokens was never told. The plugin's per-step figure is."""
+    r = runner(handover={"at": 50_000, "hard": 120_000}, timeout=5)
+    out = r.wake("coder", "keep going plugin-tokens:130000 wait-for-cancel")
+    assert "cut and handed over" in out
+    assert events(team, "handover")[-1]["used"] == 130000
+
+
+def test_the_plugins_figure_brings_the_note_in_the_turn(team):
+    (team / "inflight.json").write_text(json.dumps({"coder": {"ts": "T1", "msgs": []}}))
+    r = runner(handover={"at": 50_000})
+    r.wake("coder", "first")
+    r.wake("coder", "work plugin-tokens:70000")
+    notes = json.loads((team / "steer" / "coder.json").read_text()).get("notes") or []
+    assert any("holds 70,000 tokens" in n for n in notes)
+
+
+def test_a_figure_from_another_session_or_an_earlier_turn_is_ignored(team):
+    (team / "acp_context").mkdir()
+    (team / "acp_context" / "coder.json").write_text(json.dumps(
+        {"session": "ses_1", "used": 900000, "ts": 1.0}))             # long ago
+    r = runner(handover={"at": 50_000, "hard": 120_000})
+    assert "heard" in r.wake("coder", "small")
+    assert not (team / "handovers").exists()
+
+
 def test_without_handover_configured_a_long_conversation_carries_on(team):
     r = runner()
     r.wake("coder", "first context:500000")

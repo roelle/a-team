@@ -12,12 +12,15 @@ A prompt is acted on by words in it:
     "fail429"          answers the prompt with a 429 error (on model FAKE_ACP_FULL)
     "context:<N>"      reports N tokens of context in use
     "wait-for-cancel"  after that, waits for session/cancel and ends cancelled
+    "plugin-tokens:<N>" first writes N to acp_context/<agent>.json, as the
+                       a-team OpenCode plugin does after each model step
     "write the handover"   answers with a handover note
 Anything else is echoed back. Every turn reports usage and a running cost.
 """
 import json
 import os
 import sys
+import time
 
 STATE = os.environ["FAKE_ACP_STATE"]
 MODELS = ["big", "small", "medium"]
@@ -146,6 +149,12 @@ def main():
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}})
             update(sid, {"sessionUpdate": "usage_update", "used": used, "size": 1000000,
                          "cost": {"amount": s["cost"], "currency": "USD"}})
+            if "plugin-tokens:" in text and os.environ.get("ATEAM_TEAM_DIR"):
+                n = int(text.split("plugin-tokens:", 1)[1].split()[0])
+                d = os.path.join(os.environ["ATEAM_TEAM_DIR"], "acp_context")
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, os.environ["ATEAM_AGENT"] + ".json"), "w") as f:
+                    json.dump({"session": sid, "used": n, "ts": time.time()}, f)
             if "wait-for-cancel" in text:
                 for line in sys.stdin:                  # until the client cancels
                     c = json.loads(line)

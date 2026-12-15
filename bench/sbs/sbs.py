@@ -81,6 +81,20 @@ def key_usage() -> float:
         return float(json.load(r)["data"]["usage"])
 
 
+def settled_usage(least: float = 30, most: float = 240) -> float:
+    """The key's usage once it stops moving: OpenRouter's figure lags a run's
+    last calls (seen: unchanged 20 s after a run that cost $0.11)."""
+    time.sleep(least)
+    last, t0 = key_usage(), time.monotonic()
+    while time.monotonic() - t0 < most:
+        time.sleep(20)
+        cur = key_usage()
+        if cur == last:
+            return cur
+        last = cur
+    return last
+
+
 def team_spend(team: Path, since: str, until: str) -> float:
     """What the maintainers' team spent between two times, from its records."""
     total = 0.0
@@ -185,8 +199,13 @@ def grade(task: dict, repo: Path) -> dict:
     hidden_exit, hidden, _ = _pytest(repo, *task["hidden_tests"])
     suite_exit, suite, failed = _pytest(repo)
     new = sorted(failed - base_failures(task))
+    # A test that fails in the whole suite but passes twice alone is the
+    # suite's flake, not the run's regression (seen: test_dispatch's
+    # gives-up test, once in the suite, then twice alone).
+    flaky = [t for t in new if all(_pytest(repo, t)[0] == 0 for _ in range(2))]
+    new = [t for t in new if t not in flaky]
     return {"hidden_exit": hidden_exit, "hidden": hidden, "suite_exit": suite_exit, "suite": suite,
-            "new_failures": new[:20], "passed": hidden_exit == 0 and not new}
+            "new_failures": new[:20], "flaky": flaky, "passed": hidden_exit == 0 and not new}
 
 
 def run_one(task: dict, arm_name: str) -> dict:
@@ -224,8 +243,7 @@ def run_one(task: dict, arm_name: str) -> dict:
             break
         message = NUDGE
     minutes = round((time.monotonic() - t0) / 60, 1)
-    time.sleep(20)                                   # let the last charges land
-    end, after = now(), key_usage()
+    end, after = now(), settled_usage()
     others = team_spend(THESEUS, start, end)
 
     said_done = locals().get("said_done", False)
@@ -243,6 +261,8 @@ def run_one(task: dict, arm_name: str) -> dict:
                       for k in ("input_tokens", "cache_read_tokens", "output_tokens")},
            "harness_cost": round(sum((t.get("cost_usd") or 0) for t in turns), 4),
            "priced": priced(arm["model"], turns),
+           # OpenCode reports what each step cost but only the last step's
+           # tokens; Claude and Codex report every token but no price here.
            "handovers": sum(1 for e in events if e.get("event") == "handover"),
            "replies": replies}
     row.update(grade(task, repo))
@@ -253,20 +273,29 @@ def run_one(task: dict, arm_name: str) -> dict:
     return row
 
 
+def best(r: dict) -> float:
+    """The run's cost from the source that sees all of it: OpenCode's own
+    figure for OpenCode, the tokens at list prices for Claude and Codex. The
+    key's bill ("billed") checks both while nothing else spends on the key."""
+    if r["runner"] == "acp":
+        return r.get("harness_cost") or 0.0
+    return r.get("priced") if r.get("priced") is not None else r["cost"]
+
+
 def report(_args=None) -> None:
     rows = [json.loads(l) for l in RESULTS.read_text().splitlines()] if RESULTS.exists() else []
-    print(f"{'task':<14} {'arm':<12} {'pass':>4} {'cost':>7} {'min':>5} {'calls':>5} "
+    print(f"{'task':<14} {'arm':<12} {'pass':>4} {'cost':>7} {'billed':>7} {'min':>5} {'calls':>5} "
           f"{'max ctx':>8} {'wakes':>5}")
     for r in rows:
         print(f"{r['task']:<14} {r['arm']:<12} {'yes' if r['passed'] else 'no':>4} "
-              f"{r['cost']:>7.3f} {r['minutes']:>5} {r['tool_calls']:>5} "
+              f"{best(r):>7.3f} {r['cost']:>7.3f} {r['minutes']:>5} {r['tool_calls']:>5} "
               f"{r['max_context'] or 0:>8} {r['wakes']:>5}")
     arms: dict[str, list] = {}
     for r in rows:
         arms.setdefault(r["arm"], []).append(r)
     print(f"\n{'arm':<12} {'runs':>4} {'passed':>6} {'cost':>7} {'$/pass':>7}")
     for a, rs in sorted(arms.items()):
-        cost, passed = sum(r["cost"] for r in rs), sum(r["passed"] for r in rs)
+        cost, passed = sum(best(r) for r in rs), sum(r["passed"] for r in rs)
         print(f"{a:<12} {len(rs):>4} {passed:>6} {cost:>7.3f} "
               f"{(cost / passed) if passed else float('nan'):>7.3f}")
 

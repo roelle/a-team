@@ -335,6 +335,25 @@ class AcpRunner(Runner):
             state["handover_due"] = max(used, state.get("handover_due") or 0)
             state["cut"] = True
 
+    def _read_context(self, agent: str, state: dict, conv: str) -> None:
+        """How full the conversation is, step by step, from the a-team
+        plugin (acp_context/<agent>.json): ACP's own report comes only at
+        the end of a turn, too late to hand over or cut a long one."""
+        path = Path(self.team_dir) / "acp_context" / f"{agent}.json"
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return
+        if mtime == state.get("ctx_mtime"):
+            return
+        state["ctx_mtime"] = mtime
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if doc.get("session") == conv and float(doc.get("ts") or 0) >= state["since"]:
+            self._watch(agent, state, int(doc.get("used") or 0))
+
     def _write_handover(self, conn, agent, state, conv, cwd, usage) -> str:
         """Ask the agent, in its own conversation, for its handover. The
         context is already cached there, so this is one cheap step."""
@@ -424,7 +443,7 @@ class AcpRunner(Runner):
         model, _ = self.resolved_model(agent, spec.get("model") or self.model, None)
         cwd = spaces[0] if spaces else str(Path.cwd())
         texts, calls, usage = [], {}, {"turn": None, "used": None, "cost": None}
-        state = {"session": None, "replaying": False, "toolless": []}
+        state = {"session": None, "replaying": False, "toolless": [], "since": time.time()}
         conn = _Conn(self._argv(), self._env(agent, cwd), cwd)
 
         def on_message(m: dict) -> None:
@@ -497,6 +516,8 @@ class AcpRunner(Runner):
                                                "prompt": [{"type": "text", "text": text}]})
             result, cancelled = None, False
             while result is None:
+                if self.handover:
+                    self._read_context(agent, state, conv)
                 if (cancel.is_set() or time.monotonic() > deadline or state.get("cut")) \
                         and not cancelled:
                     cancelled = True
@@ -518,6 +539,8 @@ class AcpRunner(Runner):
                     result = m.get("result") or {}
                 else:
                     on_message(m)
+            if self.handover:
+                self._read_context(agent, state, conv)      # the step that ended the turn
             if state.get("handover_due") and not cancel.is_set():
                 state["handover"] = self._write_handover(conn, agent, state, conv, cwd, usage)
         except AcpError as e:

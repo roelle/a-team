@@ -7,6 +7,30 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.36.0] - 2026-12-15
+
+### Fixed
+- **An OpenCode turn is handed over or cut while it runs, not only after
+  it.** Over ACP, OpenCode reports how full the conversation is only when a
+  turn ends. In the side-by-side bench a turn ran 30 minutes to 102k tokens
+  against a 60k note and a 120k cut, and neither came: it hit the turn
+  timeout. The a-team OpenCode plugin now writes the context after every
+  model step (`acp_context/<agent>.json`, from each `step-finish` part),
+  and the runner reads it while the turn runs. The note to wrap up arrives
+  at the next tool call, and past `hard` the turn is cut where it stands,
+  handed over, and its mail goes back. A figure from another conversation,
+  or from before the turn began, is ignored. Live on OpenCode (DeepSeek
+  flash, `at` 30k, `hard` 60k): a turn reading five large files got the
+  note, was cut at 65,850 tokens 20 seconds in, and wrote a handover naming
+  the file it had reached.
+- **Recall checks record in the team they started in** (from a background
+  fix session). The miss check and the late-recall judge run on threads the
+  supervisor does not wait for, and a file observer looked up
+  `ATEAM_TEAM_DIR` at each write. A check that outlived its supervisor
+  recorded its miss in whichever team the environment named when it
+  finished; in the suite, the next test's, which made `test_recall_used`
+  flaky. The supervisor now pins its observer to its own team.
+
 ## [4.35.1] - 2026-12-14
 
 ### Fixed
@@ -2086,7 +2110,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.35.1...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.36.0...HEAD
+[4.36.0]: https://github.com/roelle/a-team/compare/v4.35.1...v4.36.0
 [4.35.1]: https://github.com/roelle/a-team/compare/v4.35.0...v4.35.1
 [4.35.0]: https://github.com/roelle/a-team/compare/v4.34.0...v4.35.0
 [4.34.0]: https://github.com/roelle/a-team/compare/v4.33.0...v4.34.0

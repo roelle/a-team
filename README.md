@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.1"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.1"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -797,7 +797,9 @@ carries the agent's brief, because ACP has no system prompt.
   "hard": 160000}` in the runner config, a conversation past `at` tokens is
   handed over:
   1. The agent is told, at its next step, to reach a clean point and end
-     its turn.
+     its turn. ACP reports the context only when a turn ends, so the a-team
+     OpenCode plugin writes it after every model step
+     (`acp_context/<agent>.json`) and the runner watches that.
   2. When the turn ends, the agent is asked, in the same conversation (its
      context is cached, so this is one cheap step), to save anything worth
      keeping with `save_memory` and write a handover: the goal, what is
@@ -2538,7 +2540,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.35.1"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.0"
 python -m ateam.supervisor --version
 ```
 
