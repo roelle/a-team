@@ -7,6 +7,28 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.46.0] - 2026-12-15
+
+### Added
+- **Host presets: a host's own shapes as data** (downstream ask #25,
+  `ateam/host_preset.py`). `ATEAM_HOST_PRESET` names a JSON file the host's
+  adapter ships.
+  - Its `transcript` (a path pattern with `{conversation}`, `line` or the
+    whole file, and dotted paths to token counts and the model) lets
+    `hook_stop` fill what a stop payload lacks. The payload wins where it
+    has a figure.
+  - Its `parents` (payload keys, or a file and paths) lets
+    `hook_pre_tool_use` follow a subagent's conversation to its parent's,
+    so the call is attributed to the parent agent. The common
+    `parentConversationId`/`rootSessionId`-style keys are followed even
+    without a preset.
+  - `"allow_json": false` keeps stdout empty on an allow, and
+    `"exit_zero": true` answers a refusal with exit 0 and the JSON deny.
+
+  Downstream's acceptance test is adopted: a stop payload without usage
+  still yields `context_tokens`, and a subagent's tool call is attributed to
+  its parent agent (`evals/test_host_presets.py`).
+
 ## [4.45.0] - 2026-12-15
 
 ### Added
@@ -2403,7 +2425,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.45.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.46.0...HEAD
+[4.46.0]: https://github.com/roelle/a-team/compare/v4.45.0...v4.46.0
 [4.45.0]: https://github.com/roelle/a-team/compare/v4.44.0...v4.45.0
 [4.44.0]: https://github.com/roelle/a-team/compare/v4.43.0...v4.44.0
 [4.43.0]: https://github.com/roelle/a-team/compare/v4.42.0...v4.43.0

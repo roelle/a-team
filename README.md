@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.45.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.46.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.45.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.46.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -999,6 +999,18 @@ agy plugin's install records a hash of each module it copies;
 `python -m ateam.doctor --integrity [DIR]` (or `ateam.install_check
 --integrity DIR`) then lists any file changed, gone or added since. It needs
 no source checkout to compare against, unlike `--drift`.
+
+A host's own shapes are data, not code: `ATEAM_HOST_PRESET` names a JSON
+preset (`ateam/host_preset.py`) that the host's adapter ships.
+- `transcript` names the transcript's path pattern and the JSON paths to its
+  token counts and model. `hook_stop` fills in what a stop payload lacks from
+  there, so a payload without usage still gives `context_tokens`.
+- `parents` names payload keys, or a file and paths, that hold a subagent's
+  parent and root conversation ids. `hook_pre_tool_use` follows them, so a
+  subagent's call is its parent agent's. The common
+  `parentConversationId`-style keys are followed even without a preset.
+- `"allow_json": false` prints nothing on an allowed call, and
+  `"exit_zero": true` answers a refusal with exit 0 and the JSON deny.
 
 A verb that fails is recorded as a `host_verb` event, and the turn goes
 on. With `judge`, a team on any host judges with the host's own model and
@@ -2698,7 +2710,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.45.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.46.0"
 python -m ateam.supervisor --version
 ```
 

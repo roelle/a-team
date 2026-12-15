@@ -30,6 +30,9 @@ ATEAM_STOP_IDLE_KEY to the payload key that says which (e.g. "fullyIdle"):
 a payload where that key is false, and that carries no error, writes
 nothing. An error is always written; a turn that failed is over.
 
+With ATEAM_HOST_PRESET naming a preset (ateam.host_preset), the token
+counts and model a payload lacks are read from the host's transcript.
+
 It exits 0 whatever happens, with any problem on stderr: a stop hook that
 fails can wedge the host's turn, and a missing line costs only a timeout.
 """
@@ -111,6 +114,11 @@ def main() -> int:
     line = line_for(payload)
     if line is None:
         return 0
+    # What the payload did not carry, from the host's transcript (a preset:
+    # ateam.host_preset). The payload wins where it has a figure.
+    from . import host_preset
+    for k, v in host_preset.transcript_fields(host_preset.load(), conv).items():
+        line.setdefault(k, v)
     path = signal_file(conv)
     if path is None:
         print("[hook_stop: set ATEAM_SIGNAL_DIR, or signal_dir in "

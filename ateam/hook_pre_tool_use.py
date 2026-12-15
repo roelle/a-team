@@ -26,6 +26,12 @@ when it was. The review gate counts an agent's audited calls as evidence it
 worked; until this hook wrote them, only the SDK runner's agents could
 produce that evidence. Refused calls are recorded but never counted.
 
+A subagent's call, whose conversation is not the team's, is its parent
+agent's: the parent or root ids in the payload ("parentConversationId" and
+the like) are followed, and a preset (ATEAM_HOST_PRESET, ateam.host_preset)
+can name other keys or a file that has them, print nothing on an allow, or
+answer a refusal with exit 0.
+
 If no agent can be identified the call is allowed and a note goes to stderr:
 policy that cannot tell who is asking has nothing to apply, and blocking
 every call on a host whose payload this does not understand would stop the
@@ -53,6 +59,13 @@ def agent_for(payload: dict, team_dir: Path) -> str | None:
                                       "sessionId", "conversation") if payload.get(k)), None)
     if conv:
         found = _by_conversation(str(conv), team_dir)
+        if found:
+            return found
+    # A subagent's own conversation is not the team's: its parent's (or its
+    # root's) is, by the payload's keys or the host's files (a preset).
+    from . import host_preset
+    for parent in host_preset.parent_ids(host_preset.load(), payload, str(conv) if conv else None):
+        found = _by_conversation(parent, team_dir)
         if found:
             return found
     agent = os.environ.get("ATEAM_AGENT") or payload.get("agent") or payload.get("agent_name")
@@ -141,14 +154,17 @@ def main() -> int:
     code, text = decide(payload, team_dir)
     agent, tool, args = parse(payload, team_dir)
     audit(agent, tool, args, text if code else "")
+    from . import host_preset
+    preset = host_preset.load()
     if code == 0:
         if text:
             print(text, file=sys.stderr)
-        print(json.dumps({"decision": "allow"}))
+        if preset.get("allow_json", True) is not False:
+            print(json.dumps({"decision": "allow"}))
         return 0
     print(json.dumps({"decision": "deny", "block": True, "reason": text}))
     print(text, file=sys.stderr)
-    return code
+    return 0 if preset.get("exit_zero") else code
 
 
 if __name__ == "__main__":
