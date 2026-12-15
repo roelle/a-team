@@ -993,8 +993,12 @@ taken under the team directory) or `{"command": [argv]}`, with
 `"activity_cap"` seconds, extends the deadline each time the probe reports
 fresh activity — the glob's newest matching file moved, or the command exited
 0 — but never past `activity_cap` from the turn's start, so the cap, not the
-clock, ends a turn whose work never stops. Off unless configured, and a cap no
-larger than `timeout` changes nothing.
+clock, ends a turn whose work never stops. A glob sees any change to its newest
+match, including that file being deleted, and a pattern under the team
+directory sees the whole team's writes, so another agent's files moving extends
+this turn too: scope it to this turn's own output, or use a command probe,
+which is asked about the turn's `{conversation}`. Off unless configured, and a
+cap no larger than `timeout` changes nothing.
 `evals/test_runner_host.py` and `evals/test_upstream_host_turns.py` drive
 it against a fake host.
 

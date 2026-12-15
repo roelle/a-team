@@ -96,10 +96,20 @@ fresh activity the turn is given another `timeout` seconds -- and no more -- so
 a turn whose work keeps changing runs to `activity_cap` seconds from its start
 and no further, and one whose work has stopped ends at the next deadline as
 before. The cap, not the clock, is what guarantees termination; the probe only
-decides whether the turn has earned the next interval. With no probe, or a cap
-no larger than `timeout`, nothing changes: the turn times out exactly as it
-did. A probe that cannot run (a missing glob, a command that errors) is not
-activity, and is logged as a `host_activity` event the first time it fails.
+decides whether the turn has earned the next interval.
+
+Two things a glob probe cannot tell apart, worth knowing before pointing it at
+a shared directory: *any* change to the newest match is activity, including the
+file being *deleted* -- absence, not growth, can hold a turn open -- and a
+pattern under the team directory sees the whole team's writes, so another
+agent's files moving extends this turn too. Scope the pattern to this turn's
+own output when that matters (a per-conversation directory), or use a command
+probe, which is asked about the turn's own `{conversation}`.
+
+With no probe, or a cap no larger than `timeout`, nothing changes: the turn
+times out exactly as it did. A probe that cannot run (a missing glob, a command
+that errors) is not activity, and is logged as a `host_activity` event the
+first time it fails.
 
 ## Optional verbs
 
@@ -441,14 +451,20 @@ class HostRunner(Runner):
             if not self._activity_extends(h):
                 return False
 
-    def _activity_probe(self) -> object:
+    def _activity_probe(self, handle: dict | None = None) -> object:
         """What the configured activity probe says now, or None when there is
         no probe to ask. A glob yields the newest mtime among its matches (`**`
         is recursive); a command yields True when it exits 0. A relative glob
-        is taken under the team directory."""
+        is taken under the team directory. A command's `{agent}` and
+        `{conversation}` are filled from `handle` exactly as start and deliver
+        fill theirs, so a probe can ask about the turn's own conversation; a
+        probe run with no turn has no conversation to fill."""
         if self.activity_argv:
+            values = {k: handle[k] for k in ("agent", "conversation")
+                      if handle and handle.get(k)}
+            argv = self._fill(self.activity_argv, **values)
             try:
-                r = subprocess.run(self.activity_argv, capture_output=True, text=True,
+                r = subprocess.run(argv, capture_output=True, text=True,
                                    timeout=self.start_timeout, env=self._env(""))
                 return r.returncode == 0
             except (OSError, subprocess.SubprocessError) as e:
@@ -484,7 +500,7 @@ class HostRunner(Runner):
         last look" means since the turn began -- not "the file happened to
         exist" at the first deadline."""
         if self.activity_glob:
-            handle["activity_sig"] = self._activity_probe()
+            handle["activity_sig"] = self._activity_probe(handle)
 
     def _activity_extends(self, handle: dict) -> bool:
         """Whether fresh activity buys `handle` another interval before its
@@ -497,7 +513,7 @@ class HostRunner(Runner):
         now = time.time()
         if now >= handle["started"] + self.activity_cap:
             return False
-        sig = self._activity_probe()
+        sig = self._activity_probe(handle)
         if sig is None:
             return False
         fresh = (sig is True) if self.activity_argv else (sig != handle.get("activity_sig"))
@@ -532,7 +548,8 @@ class HostRunner(Runner):
                 # the first turn, and start_timeout bounds commands, not turns.
                 # Its own probe state: the primer turn is bounded on its own
                 # clock and cap, not the delivered turn's.
-                primer = {"started": time.time(), "timeout": self.timeout}
+                primer = {"started": time.time(), "timeout": self.timeout,
+                          "agent": agent, "conversation": conv}
                 self._activity_seed(primer)
                 if not self._wait_lines(signal, 0, self.timeout, primer):
                     raise RuntimeError("the primer turn never ended; is the stop "

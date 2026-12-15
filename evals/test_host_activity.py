@@ -143,9 +143,45 @@ def test_the_command_probe_extends_only_on_exit_zero(host):
         "activity": {"command": [sys.executable, "-c", "import sys; sys.exit(0)"]},
         "activity_cap": 5,
     }
-    assert HostRunner(config)._activity_probe() is True
+    assert HostRunner(config)._activity_probe({"agent": "coder"}) is True
     config["activity"] = {"command": [sys.executable, "-c", "import sys; sys.exit(1)"]}
-    assert HostRunner(config)._activity_probe() is False
+    assert HostRunner(config)._activity_probe({"agent": "coder"}) is False
+
+
+def test_the_command_probe_gets_the_turns_conversation(host, monkeypatch):
+    """The probe's `{conversation}` is filled from the turn it is asking
+    about, exactly as start and deliver fill theirs. A probe run with no turn
+    has nothing to fill, so a placeholder there stays literal -- that is not a
+    turn, and the runner does not guess one."""
+    td, log, config = host
+    seen = td / "probe-argv.txt"
+    config.update(timeout=1, activity_cap=30,
+                  activity={"command": [sys.executable, "-c",
+                                        "import sys,pathlib;"
+                                        "pathlib.Path(sys.argv[1]).write_text("
+                                        "'|'.join(sys.argv[2:]));"
+                                        "sys.exit(1)",
+                                        str(seen), "{conversation}", "{agent}"]})
+    runner = resumed(config)
+    monkeypatch.setenv("FAKE_HOST_HANG", "1")
+    t0 = time.monotonic()
+    reply = runner.wake("coder", "hi")
+    assert "timed out" in reply and time.monotonic() - t0 < 3.5
+    assert seen.read_text() == "conv-1|coder"
+
+
+def test_a_probe_without_a_turn_leaves_the_placeholder_alone(host):
+    """Called outside any turn there is no conversation to fill, so the
+    literal is left, not blanked or guessed."""
+    td, log, config = host
+    seen = td / "bare-probe.txt"
+    config.update(activity={"command": [sys.executable, "-c",
+                                        "import sys,pathlib;"
+                                        "pathlib.Path(sys.argv[1]).write_text("
+                                        "sys.argv[2]);sys.exit(1)",
+                                        str(seen), "{conversation}"]})
+    HostRunner(config)._activity_probe()
+    assert seen.read_text() == "{conversation}"
 
 
 def test_a_failing_probe_command_is_logged_once_and_is_not_activity(host, monkeypatch):
