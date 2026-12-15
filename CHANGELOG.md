@@ -7,6 +7,29 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.44.0] - 2026-12-15
+
+### Added
+- **The agent bundle, and MCP servers of the team's own** (downstream ask
+  #17, `ateam/bundle.py`). A roster's `"mcp_servers"`, team-wide or per
+  agent, adds MCP servers beside a-team's. `env_from` names variables to
+  take from the supervisor's environment. `bundle(team_dir, agent)` is one
+  host-neutral description of what an agent runs with: its identity, the
+  norms, its `"skills"` directories, a-team's servers, and the roster's
+  servers with their `mcp_server_tools` rules.
+  - The Claude, Codex and ACP runners build their server lists from it, so
+    a roster server reaches all of them with no runner code. Claude allows
+    its tools, and Codex gets the tool rules as `enabled_tools` and
+    `disabled_tools`, merged with an agent's `tools_off`.
+  - `python -m ateam.bundle AGENT --format json|claude|opencode|codex|acp`
+    renders it for a host that installs agents itself, showing `env_from`
+    values as `${NAME}`, never the values.
+
+  ACP sessions keep their mount signatures: a-team's own servers are
+  started exactly as before. Downstream's acceptance test is adopted: two
+  runners render the same bundle, and a roster MCP server added once
+  reaches both (`evals/test_bundle.py`, with Codex as a third).
+
 ## [4.43.0] - 2026-12-15
 
 ### Added
@@ -2360,7 +2383,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.43.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.44.0...HEAD
+[4.44.0]: https://github.com/roelle/a-team/compare/v4.43.0...v4.44.0
 [4.43.0]: https://github.com/roelle/a-team/compare/v4.42.0...v4.43.0
 [4.42.0]: https://github.com/roelle/a-team/compare/v4.41.0...v4.42.0
 [4.41.0]: https://github.com/roelle/a-team/compare/v4.40.0...v4.41.0

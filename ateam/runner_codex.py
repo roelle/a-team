@@ -241,22 +241,26 @@ class CodexRunner(Runner):
         return spec.get("max_turn_tokens", self.config.get("max_turn_tokens", DEFAULT_TURN_TOKENS))
 
     def _mcp_servers(self, agent: str) -> dict:
-        # Notes go by turn/steer (_after): a team tool's result reaches the
-        # model only if the model's script prints it.
-        env = {"PYTHONPATH": str(cfg.PROJECT_ROOT), "ATEAM_AGENT": agent,
-               "ATEAM_TEAM_DIR": str(self.team_dir), "ATEAM_NOTES_BY_RUNNER": "1"}
-        for k in ("ATEAM_TEAM", "ATEAM_TEAMS_ROOT", "ATEAM_DURABLE_DIR", "ATEAM_AUDIT_LOG",
-                  "ATEAM_BUS_TRANSPORT", "ATEAM_BUS_CONFIG", "ATEAM_MEMORY_STORE",
-                  "ATEAM_MEMORY_CONFIG"):
-            if os.environ.get(k):
-                env[k] = os.environ[k]
-        workspace = str(self.scopes.agent_workspace(agent))
-        # Approved without asking: the team's tools check the policy themselves,
-        # where they run, and Codex would otherwise refuse every call to them.
-        return {f"ateam_{s}": {"command": sys.executable, "env": env,
-                               "args": ["-m", f"ateam.mcp_{s}", *([workspace] if s == "memory" else [])],
-                               "default_tools_approval_mode": "approve"}
-                for s in SERVERS}
+        """The agent's MCP servers (ateam.bundle): the team's and any the
+        roster adds, with the roster's tool lists as Codex's own."""
+        from . import bundle
+        team = bundle.team_servers(self.team_dir, agent, self.scopes)
+        for s in team:
+            # Notes go by turn/steer (_after): a team tool's result reaches
+            # the model only if the model's script prints it.
+            s["env"]["ATEAM_NOTES_BY_RUNNER"] = "1"
+        servers = team + bundle.roster_servers(self.team_dir, agent)
+        out = bundle.render({"servers": servers}, "codex")["mcp_servers"]
+        for s in servers:
+            # Approved without asking: the team's tools check the policy
+            # themselves, and nobody is there to approve mid-turn.
+            out[s["name"]]["default_tools_approval_mode"] = "approve"
+            rule = s.get("tools") or {}
+            if isinstance(rule.get("enabled"), list):
+                out[s["name"]]["enabled_tools"] = rule["enabled"]
+            if rule.get("disabled"):
+                out[s["name"]]["disabled_tools"] = list(rule["disabled"])
+        return out
 
     def _argv(self, agent: str, spec: dict, spaces: list[str]) -> list[str]:
         off = set(FEATURES_OFF)
@@ -273,7 +277,7 @@ class CodexRunner(Runner):
         servers = self._mcp_servers(agent)
         if team_off:
             for s in servers.values():
-                s["disabled_tools"] = team_off
+                s["disabled_tools"] = sorted(set(s.get("disabled_tools") or []) | set(team_off))
         roots = [*spaces, str(self.scopes.agent_workspace(agent)), str(self.scopes.shared_dir())]
         overrides = {
             "model_provider": "ateam",

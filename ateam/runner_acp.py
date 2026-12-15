@@ -291,18 +291,11 @@ class AcpRunner(Runner):
         return spec, roster["agents"], spaces
 
     def _mcp_servers(self, agent: str) -> list[dict]:
-        env = {"PYTHONPATH": str(cfg.PROJECT_ROOT), "ATEAM_AGENT": agent,
-               "ATEAM_TEAM_DIR": str(self.team_dir)}
-        for k in ("ATEAM_TEAM", "ATEAM_TEAMS_ROOT", "ATEAM_DURABLE_DIR", "ATEAM_AUDIT_LOG",
-                  "ATEAM_BUS_TRANSPORT", "ATEAM_BUS_CONFIG", "ATEAM_MEMORY_STORE",
-                  "ATEAM_MEMORY_CONFIG"):
-            if os.environ.get(k):
-                env[k] = os.environ[k]
-        workspace = str(self.scopes.agent_workspace(agent))
-        return [{"name": f"ateam_{s}", "command": sys.executable,
-                 "args": ["-m", f"ateam.mcp_{s}", *([workspace] if s == "memory" else [])],
-                 "env": [{"name": k, "value": v} for k, v in env.items()]}
-                for s in SERVERS]
+        """The agent's MCP servers (ateam.bundle): the team's, and any the
+        roster adds."""
+        from . import bundle
+        return bundle.render({"servers": bundle.team_servers(self.team_dir, agent, self.scopes)
+                              + bundle.roster_servers(self.team_dir, agent)}, "acp")
 
     def _mount_signature(self, cwd: str, servers: list[dict]) -> str:
         """What a session was opened with: its directory and team servers."""

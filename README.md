@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.43.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.44.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.43.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.44.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -603,6 +603,27 @@ after the end marker is legal there (a phone's motion photo). `"policy":
 {"refuse_partial_images": false}` turns it off. The generic hook accepts
 the nested `toolCall`/`conversationId` payload shape too and answers
 `{"decision": "deny"|"allow", "reason"}`.
+
+**MCP servers of your own, and the agent bundle** (downstream ask #17). A
+roster may add MCP servers team-wide or for one agent; an agent's entry
+wins, name by name:
+
+```json
+"mcp_servers": {"github": {"command": "github-mcp", "args": ["stdio"],
+                           "env": {"GITHUB_HOST": "github.com"}, "env_from": ["GITHUB_TOKEN"]}}
+```
+
+`env_from` names variables taken from the supervisor's environment when the
+agent starts. Every runner mounts these beside a-team's own servers: Claude,
+Codex, and OpenCode and other ACP harnesses alike, with no code for the
+server in any of them. `mcp_server_tools` (below) says which of a server's
+tools an agent may call, and Codex gets it as its own `enabled_tools` and
+`disabled_tools`. `python -m ateam.bundle AGENT --format
+json|claude|opencode|codex|acp` prints one agent's whole bundle in a
+harness's form, for a host that installs agents itself. The bundle holds
+its identity, the norms, its `"skills"` directories and its servers. A
+rendering shows `env_from` values as `${NAME}`, never the values.
+`ateam.bundle.bundle(team_dir, agent)` is the same as data.
 
 **More rules on the same gate** (downstream asks #27 and #26):
 - `"command_rules": [{"program": "git", "deny": ["push", "tag"], "allow":
@@ -2665,7 +2686,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.43.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.44.0"
 python -m ateam.supervisor --version
 ```
 

@@ -202,20 +202,18 @@ class ClaudeRunner(Runner):
         return list(dict.fromkeys(off))
 
     def _mcp_servers(self, agent: str) -> dict:
-        """The servers the agy plugin mounts, with the same identity."""
-        env = {"PYTHONPATH": str(cfg.PROJECT_ROOT), "ATEAM_AGENT": agent,
-               "ATEAM_TEAM_DIR": str(self.team_dir)}
-        for k in ("ATEAM_TEAM", "ATEAM_TEAMS_ROOT", "ATEAM_DURABLE_DIR",
-                  "ATEAM_BUS_TRANSPORT", "ATEAM_BUS_CONFIG", "ATEAM_MEMORY_STORE",
-                  "ATEAM_MEMORY_CONFIG"):
-            if os.environ.get(k):
-                env[k] = os.environ[k]
-        workspace = str(self.scopes.agent_workspace(agent))
-        return {"ateam_memory": {"command": sys.executable, "env": env,
-                                   "args": ["-m", "ateam.mcp_memory", workspace]},
-                **{f"ateam_{s}": {"command": sys.executable, "env": env,
-                                    "args": ["-m", f"ateam.mcp_{s}"]}
-                   for s in ("bus", "tasks", "self")}}
+        """The agent's MCP servers (ateam.bundle): the team's, with the same
+        identity the agy plugin mounts, and any the roster adds."""
+        from . import bundle
+        b = {"servers": bundle.team_servers(self.team_dir, agent, self.scopes)
+             + bundle.roster_servers(self.team_dir, agent)}
+        return bundle.render(b, "claude")["mcpServers"]
+
+    def _allowed(self, agent: str) -> list[str]:
+        """ALLOWED, and the tools of each MCP server the roster adds (its
+        mcp_server_tools rule, if any, is applied by the policy hook)."""
+        from . import bundle
+        return ALLOWED + [f"mcp__{s['name']}__*" for s in bundle.roster_servers(self.team_dir, agent)]
 
     def _hooks(self, agent: str) -> dict:
         """The team's policy and its record, on every tool call."""
@@ -293,7 +291,7 @@ class ClaudeRunner(Runner):
                            "append": persona.brief(agent, agents, self.scopes.shared_dir())},
             setting_sources=self.config.get("setting_sources", []), skills=[],
             mcp_servers=self._mcp_servers(agent), strict_mcp_config=True,
-            permission_mode="dontAsk", allowed_tools=ALLOWED, tools=BUILT_IN,
+            permission_mode="dontAsk", allowed_tools=self._allowed(agent), tools=BUILT_IN,
             disallowed_tools=self._withheld(spec), hooks=self._hooks(agent),
             # The session is named here rather than learned from the result:
             # identity is bound before the work is delivered (Runner.wake).
