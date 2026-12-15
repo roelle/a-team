@@ -7,6 +7,55 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.49.0] - 2026-12-15
+
+All three are theseus's, each reviewed by its qa and run on the full suite
+by its syseng against main; Claude merged them unchanged.
+
+### Added
+- **Alarm sinks (downstream ask #21): the supervisor's own alarms can leave the machine.** A
+  roster may name `"alarm": {"command": [argv]}`. When the supervisor raises
+  an alarm -- an agent escalated after repeated failed wakes, a roster.json
+  reverted out from under a running turn, an exhausted account stopping the
+  team, a model the runner no longer offers, a weekly allowance crossed --
+  it runs that command once, with the alarm as JSON on stdin
+  (`{kind, text, team_dir, ts, ...}`), the same shape a host runner hands a
+  verb. It is a sink, not a channel: it cannot change what the supervisor
+  did, a command that fails is logged and dropped rather than raised into
+  the dispatch loop, and the run is bounded (`ALARM_COMMAND_TIMEOUT_S`). A
+  malformed `alarm.command` is reported, not silently ignored. Tests in
+  `evals/test_alarm_sink.py` drive the real subprocess the supervisor
+  launches; the alarm assertions fail on 4.40.0.
+- **HostRunner: a turn that is still working is not cut off at its deadline**
+  (downstream ask #16). `runner_config` gains `"activity": {"glob": ...}` or
+  `{"command": [argv]}`, plus `"activity_cap"` seconds. When a turn reaches
+  its deadline (`timeout`) the probe decides whether it has earned another
+  interval: the glob's newest matching file (a relative pattern is taken under
+  the team directory) must have moved since the turn began, or the command
+  must exit 0. Fresh activity gives another `timeout` seconds, never past
+  `activity_cap` from the turn's start — the cap, not the clock, ends a turn
+  whose work never stops; one whose work has stopped ends at its deadline as
+  before. With no probe, or a cap no larger than `timeout`, the turn behaves
+  exactly as it did. A probe that cannot run is not activity and is logged
+  once as a `host_activity` event. The primer turn is bounded the same way, on
+  its own clock and cap. A command probe's `{agent}` and `{conversation}` are
+  filled from the turn it is asking about, exactly as start and deliver fill
+  theirs. Two things a glob probe cannot tell apart are documented: a deleted
+  newest match counts as activity, and a team-relative pattern sees every
+  agent's writes.
+
+### Fixed
+- **`python -m ateam.runner env` redacts credentials inside a URL.** `env`
+  (4.40.0) redacts a value whose *name* looks secret, but a URL that carries
+  a password has no such word: `DATABASE_URL=postgres://user:pw@host` passed
+  through. It now redacts a value shaped `scheme://user:pass@host` too (user
+  may be empty, `redis://:pw@host`), and leaves a credential-free URL
+  (`https://host/path`) and a bare `user@host.com` alone. A review found the
+  gap on the name-based version; `evals/test_runner_cli.py` gains
+  `test_redact_env_redacts_credentials_inside_a_url`, which fails without it.
+  4.40.0 had merged an earlier commit of ask 23 than the one qa
+  approved, so this rule was missing from the release; theseus caught it.
+
 ## [4.48.0] - 2026-12-15
 
 ### Added
@@ -2459,7 +2508,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.48.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.49.0...HEAD
+[4.49.0]: https://github.com/roelle/a-team/compare/v4.48.0...v4.49.0
 [4.48.0]: https://github.com/roelle/a-team/compare/v4.47.0...v4.48.0
 [4.47.0]: https://github.com/roelle/a-team/compare/v4.46.0...v4.47.0
 [4.46.0]: https://github.com/roelle/a-team/compare/v4.45.0...v4.46.0
