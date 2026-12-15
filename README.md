@@ -506,6 +506,21 @@ enforced by capability, not prose.
   agents reach them through the MCP servers. `grant_workspace` refuses a path
   that contains it and `ateam.doctor` fails on one. A file tool or a shell
   command that writes into it is refused for every agent, confined or not.
+- **The supervisor's alarms can leave the machine.** Give the roster
+  `"alarm": {"command": ["/usr/local/bin/notify", "--json"]}` and, when the
+  supervisor raises an alarm — an agent escalated after repeated failed wakes,
+  a roster reverted under a running turn, an exhausted account stopping the
+  team, a model the runner no longer offers, a weekly allowance crossed — it
+  runs that command once with the alarm as JSON on stdin
+  (  `{kind, text, team_dir, ts, ...}`, the same shape a host runner hands a
+  verb). It is a sink, not a channel: it cannot change what the supervisor
+  did, and a command that fails is logged and dropped rather than raised into
+  the dispatch loop. It runs **synchronously on the dispatch path**, up to
+  `ALARM_COMMAND_TIMEOUT_S` (30s) per alarm, so a slow sink delays the turn
+  that raised the alarm — point it at something fast, or one that queues. The
+  command is read from the roster the supervisor accepted, not the live file,
+  so a mid-turn rewrite cannot name it. A webhook or a guaranteed delivery is
+  a host's retry on top, not this.
 - **The roster is the operator's.** Every permission an agent has is in
   `roster.json`, so the supervisor keeps the roster it accepted. A change made
   while an agent's turn is running, and not written by ateam itself

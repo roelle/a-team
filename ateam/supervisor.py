@@ -1124,6 +1124,8 @@ class Supervisor:
                 f"does not offer: its turns will fail. Choose one it does "
                 f"(python -m ateam.models available) and set it with "
                 f"python -m ateam.models set {agent} <model>, or fix the roster.")
+        self._raise_alarm("model_unavailable", text, agent=agent,
+                          model=now_on[0], effort=now_on[1])
         try:
             bus = load_transport("supervisor")
             try:
@@ -1158,6 +1160,10 @@ class Supervisor:
                     + (f" Distilled {', '.join(saved)} while it lasts, so what they "
                        f"learned on it is in memory; their conversations are kept."
                        if saved else ""))
+            self._raise_alarm("model_allowance", text, model=a["model"],
+                              percent=a["percent"], used=a["used"],
+                              allowance=a["allowance"],
+                              threshold=a.get("threshold"))
             try:
                 bus = load_transport("supervisor")
                 try:
@@ -1473,6 +1479,8 @@ class Supervisor:
                   "running, or with `python -m ateam.lifecycle`. If it was "
                   "not, an agent rewrote its own permissions: check what that "
                   "turn did with them.")
+        self._raise_alarm("roster_reverted", text, agents=busy,
+                          changed=changed, rejected=str(kept) if kept else None)
         try:
             bus = load_transport("supervisor")
             try:
@@ -1889,6 +1897,8 @@ class Supervisor:
                     f"mail is queued. Fix the account, then run `python -m "
                     f"ateam.lifecycle start` (or delete {self.team_dir / '.stop'}). "
                     f"Error: {reply[:300]}")
+            self._raise_alarm("budget_exhausted", text, agent=agent,
+                              reason=reason)
             try:
                 bus = load_transport("supervisor")
                 try:
@@ -2479,6 +2489,82 @@ class Supervisor:
         if not failed:
             self._check_anomaly(agent, reply, turn)
 
+    # --- alarm sinks ------------------------------------------------------
+    #
+    # A team that runs unattended wants the supervisor's own alarms -- an
+    # escalated agent, a roster.json reverted out from under a turn, a model
+    # the runner does not offer -- to leave the machine, not just the bus. The
+    # roster names a command to run: when the supervisor raises an alarm it
+    # runs that command once, with the alarm as JSON on stdin, exactly the way
+    # a host runner runs a verb (json payload, bounded wait). It is a sink,
+    # not a channel: it cannot change what the supervisor did, and a command
+    # that fails is logged and dropped rather than allowed to break the
+    # dispatch loop. The roster looks like
+    #
+    #     "alarm": {"command": ["/usr/local/bin/notify", "--json"]}
+    #
+    # This is not a webhook and not an agent turn; a host that wants delivery
+    # guaranteed runs its own retry on top.
+
+    #: How long a sink command may run before it is abandoned; it is on the
+    #: dispatch path, so a hung notifier must not hold a turn.
+    ALARM_COMMAND_TIMEOUT_S = 30.0
+
+    def _alarm_command(self) -> list[str] | None:
+        """The alarm command argv from the roster the supervisor accepted.
+
+        Read from the pinned bytes, not the file on disk: an agent whose
+        mid-turn write to roster.json has not yet been reverted must not be
+        able to name a command the supervisor runs. A malformed entry is
+        reported, not silently ignored -- a sink that never fires looks
+        exactly like a sink with nothing to say.
+        """
+        raw = self._roster_pin
+        if raw is None:
+            return None
+        try:
+            doc = roster_lib.normalize(json.loads(raw), source="alarm")
+        except (ValueError, TypeError) as e:
+            self._log(f"[supervisor] could not read the roster for an alarm "
+                      f"sink: {type(e).__name__}: {e}")
+            return None
+        alarm = doc.get("alarm")
+        if alarm is None:
+            return None
+        cmd = alarm.get("command") if isinstance(alarm, dict) else None
+        if not isinstance(cmd, list) or not cmd or not all(
+                isinstance(x, str) for x in cmd):
+            self._log("[supervisor] roster 'alarm.command' must be a "
+                      "non-empty list of strings; no alarm sink is installed")
+            return None
+        return cmd
+
+    def _raise_alarm(self, kind: str, text: str, **fields) -> None:
+        """Run the roster's alarm command once, with the alarm as JSON stdin.
+
+        `kind` names the alarm (`escalation`, `model_unavailable`, ...) so a
+        sink can tell them apart; `text` is the same reason the operator was
+        told, and `fields` carries what the operator did not need in prose.
+        """
+        import subprocess
+        cmd = self._alarm_command()
+        if not cmd:
+            return
+        payload = {"kind": kind, "text": text, "team_dir": str(self.team_dir),
+                   "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                   **fields}
+        try:
+            r = subprocess.run(cmd, input=json.dumps(payload),
+                               capture_output=True, text=True,
+                               timeout=self.ALARM_COMMAND_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError) as e:
+            self._log(f"[supervisor] alarm sink {cmd[0]!r} failed: "
+                      f"{type(e).__name__}: {e}")
+            return
+        if r.returncode != 0:
+            self._log(f"[supervisor] alarm sink {cmd[0]!r} exited "
+                      f"{r.returncode}: {(r.stderr or '').strip()[:300]}")
+
     def _escalate(self, agent: str, streak: int, reply: str) -> None:
         """One message, to whoever can act, after a run of failed wakes."""
         mgr = self._find_manager()
@@ -2487,6 +2573,7 @@ class Supervisor:
                 f"retried with backoff; nothing they were asked to do is "
                 f"happening until the wake path works. Last error: "
                 f"{reply[:300]}")
+        self._raise_alarm("escalation", text, agent=agent, streak=streak)
         try:
             bus = load_transport("supervisor")
             try:
