@@ -697,6 +697,8 @@ def team_runner(team_dir=None, runner_flag: str | None = None) -> tuple[str, dic
             block = block if isinstance(block, dict) else {}
         except (OSError, ValueError):
             block = {}
+    from . import host_config
+    block = host_config.supervisor_block(block)     # ATEAM_HOST_CONFIG over the roster
     env_spec = os.environ.get("ATEAM_RUNNER")
 
     def env_config() -> dict:

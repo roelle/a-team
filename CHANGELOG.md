@@ -7,6 +7,26 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.47.0] - 2026-12-15
+
+### Added
+- **One host file for the supervisor** (downstream ask #22,
+  `ateam/host_config.py`). `ATEAM_HOST_CONFIG` names a JSON file that uses
+  the roster's own `"supervisor"` keys rather than a third set of names:
+  `runner`, `runner_config`, `manager`, `launch` and `inbox_pull`. It also
+  takes `max_hops`, `paths` (`team_dir`, `teams_root`, `durable_dir`,
+  `signal_dir`, `audit_log`) and `env`.
+  - The supervisor keys are merged over the roster's block, the file
+    winning, everywhere the team's runner is resolved.
+  - `paths` and `env` set the environment before anything reads it, where
+    it is not already set.
+  - `max_hops` is the default for `--max-hops`.
+  - A file that is not JSON stops the supervisor with the reason.
+
+  Downstream's acceptance test is adopted: the supervisor starts from the
+  file alone, with no wrapper setting the environment
+  (`evals/test_host_config.py`, a real `--say` episode on a fake host).
+
 ## [4.46.0] - 2026-12-15
 
 ### Added
@@ -2425,7 +2445,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.46.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.47.0...HEAD
+[4.47.0]: https://github.com/roelle/a-team/compare/v4.46.0...v4.47.0
 [4.46.0]: https://github.com/roelle/a-team/compare/v4.45.0...v4.46.0
 [4.45.0]: https://github.com/roelle/a-team/compare/v4.44.0...v4.45.0
 [4.44.0]: https://github.com/roelle/a-team/compare/v4.43.0...v4.44.0

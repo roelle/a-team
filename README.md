@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.46.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.47.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.46.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.47.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -2396,6 +2396,27 @@ from roles. `distill`, `cycle` and `retro` use the same runner, so a cycle
 never resets a conversation on a runner that never had it. The heartbeat
 (`supervisor.json`) records the runner, the manager and where each came from.
 
+A host can say all of this in one file of its own, with the same keys, and
+start the supervisor with nothing else (downstream ask #22):
+
+```json
+{"runner": "ateam.runner_host:HostRunner", "runner_config": {...}, "manager": "lead",
+ "max_hops": 48,
+ "paths": {"team_dir": "/srv/team", "durable_dir": "/srv/durable", "signal_dir": "/srv/signals"},
+ "env": {"ATEAM_MODEL_CHECK": "0"}}
+```
+
+```bash
+ATEAM_HOST_CONFIG=/etc/myhost/a-team.json python -m ateam.supervisor --daemon
+```
+
+Its `runner`, `runner_config`, `manager`, `launch` and `inbox_pull` are
+merged over the roster's block, the file winning, wherever the team's runner
+is resolved. `paths` (`team_dir`, `teams_root`, `durable_dir`, `signal_dir`,
+`audit_log`) and `env` set the environment where it is not already set, so
+a variable set at launch still wins. `max_hops` is the default for
+`--max-hops`.
+
 ### Roster management
 
 `roster_add` / `roster_remove` are exposed over the bus server **only** when
@@ -2710,7 +2731,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.46.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.47.0"
 python -m ateam.supervisor --version
 ```
 

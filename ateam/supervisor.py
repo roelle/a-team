@@ -4917,12 +4917,13 @@ def team_settings(team_dir) -> dict:
     fell back to the default runner, its wakes failed, its agents lost their
     conversations, and the manager was guessed.
     """
+    from . import host_config
     try:
         doc = json.loads((Path(team_dir) / "roster.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        doc = {}
     block = doc.get("supervisor") if isinstance(doc, dict) else None
-    return dict(block) if isinstance(block, dict) else {}
+    return host_config.supervisor_block(block if isinstance(block, dict) else {})
 
 
 def apply_team_settings(team_dir, runner_flag: str | None = None) -> dict:
@@ -5005,7 +5006,9 @@ def main(argv=None, runner=None):
     ap.add_argument("--report-json", action="store_true",
                     help="Output team status and activity report as JSON, then exit")
     ap.add_argument("--team-dir", default=None)
-    ap.add_argument("--max-hops", type=int, default=32)
+    ap.add_argument("--max-hops", type=int, default=None,
+                    help="wakes allowed in any hop window (default 32, or the "
+                         "ATEAM_HOST_CONFIG file's max_hops)")
     ap.add_argument("--poll", type=float, default=1.0,
                     help="Seconds between checks when idle (daemon mode)")
     ap.add_argument("--quiet", action="store_true")
@@ -5038,6 +5041,15 @@ def main(argv=None, runner=None):
                          "their mail with check_inbox, instead of pasting it "
                          "into the prompt")
     args = ap.parse_args(argv)
+    # The host's own file (ATEAM_HOST_CONFIG), before anything reads the
+    # environment it may set.
+    from . import host_config
+    try:
+        host = host_config.apply_env()
+    except host_config.HostConfigError as e:
+        ap.error(str(e))
+    if args.max_hops is None:
+        args.max_hops = int(host.get("max_hops") or 32)
 
     # Set the team directory and nothing else. This used to also write
     # ATEAM_DURABLE_DIR, which meant the SAME team_dir put agent memory in
