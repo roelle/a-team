@@ -7,6 +7,24 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.36.1] - 2026-12-15
+
+### Fixed
+- **The rejected roster kept as evidence could be blank.** When an agent
+  rewrote roster.json during its turn, the guard sometimes read the file in
+  the moment between the agent emptying it and writing it, and kept that
+  empty read as `roster.rejected-<time>.json`, reporting every agent as
+  changed. The roster was still put back each time, so no agent kept a
+  permission it granted itself; what was lost was the record of what it
+  granted. 4.5.0 waited for the file to stop changing, which made the moment
+  shorter, not gone: an agent that held the file empty for more than a
+  twentieth of a second still left a blank record, every time. The guard now
+  sets the file itself aside (a hard link) before putting the roster back, so
+  whatever the agent goes on writing lands in the kept copy, and it reports
+  the change once the turn has ended; the wait is gone. A new test that
+  holds the roster empty until it is put back failed every run before and
+  passes now.
+
 ## [4.36.0] - 2026-12-15
 
 ### Fixed
@@ -2110,7 +2128,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.36.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.36.1...HEAD
+[4.36.1]: https://github.com/roelle/a-team/compare/v4.36.0...v4.36.1
 [4.36.0]: https://github.com/roelle/a-team/compare/v4.35.1...v4.36.0
 [4.35.1]: https://github.com/roelle/a-team/compare/v4.35.0...v4.35.1
 [4.35.0]: https://github.com/roelle/a-team/compare/v4.34.0...v4.35.0

@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.1"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.1"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -490,8 +490,9 @@ enforced by capability, not prose.
   `roster.json`, so the supervisor keeps the roster it accepted. A change made
   while an agent's turn is running, and not written by ateam itself
   (`lifecycle`, the roster admin tools), is put back. The rejected version is
-  kept as `roster.rejected-<time>.json`, a `roster_reverted` event names the
-  agents that were running, and you get a `blocker` message. A change made
+  kept as `roster.rejected-<time>.json`; once the turns that were running
+  have ended, a `roster_reverted` event names those agents and what changed,
+  and you get a `blocker` message. A change made
   while no turn runs is yours and is adopted. Each write is recorded by hash
   in `roster_history.jsonl`. This came from a test agent given no permissions:
   it was refused an edit, built the roster's path in pieces, granted itself
@@ -2540,7 +2541,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.1"
 python -m ateam.supervisor --version
 ```
 
