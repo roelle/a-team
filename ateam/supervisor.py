@@ -1144,6 +1144,7 @@ class Supervisor:
             return
         self._allowance_looked_at = now
         from . import models
+        self._model_choice_alerts()
         try:
             alerts = models.due_alerts(self.team_dir)
         except Exception:
@@ -1166,6 +1167,47 @@ class Supervisor:
                         bus.close()
                 # A notice from the supervisor is not the team answering.
                 self._user_mail_at_start = self._user_mail_count()
+                self._log(f"[supervisor] {text}")
+            except Exception:
+                pass
+
+    def _model_choice_alerts(self) -> None:
+        """Tell the manager (else the user) once when an override is about to
+        expire or has, and when the runner stops listing an agent's model."""
+        from . import models
+        from . import roster as roster_lib
+        try:
+            doc = roster_lib.load(self.team_dir / "roster.json")
+            alerts = models.model_alerts(self.team_dir, {
+                a["name"]: a.get("model") for a in doc.get("agents", []) if a.get("name") in self.agents})
+        except Exception:
+            return
+        for a in alerts:
+            if a["kind"] == "unlisted":
+                alt = self.runner._past_cooldowns(a["agent"], a["model"]) \
+                    if hasattr(self.runner, "_past_cooldowns") else a["model"]
+                text = (f"{a['agent']} is set to {a['model']}, which the runner no longer "
+                        f"lists; " + (f"it runs on {alt}, its first listed fallback, until "
+                                      f"that changes." if alt and alt != a["model"] else
+                                      "it has no listed fallback (roster fallback_models), "
+                                      "so its turns may fail."))
+            else:
+                who = "everyone" if a["agent"] == "*" else a["agent"]
+                text = (f"The override putting {who} on {a['model']} "
+                        + ("expires at " if a["kind"] == "expiring" else "expired at ")
+                        + f"{a['until']}. To keep it: python -m ateam.models set "
+                          f"{a['agent']} {a['model']} --until <when>.")
+            mgr = self._find_manager()
+            to = mgr or "user"
+            try:
+                bus = load_transport("supervisor")
+                try:
+                    bus.send_kind(to, text, kind="fyi")
+                finally:
+                    if hasattr(bus, "close"):
+                        bus.close()
+                if to == "user":
+                    self._user_mail_at_start = self._user_mail_count()
                 self._log(f"[supervisor] {text}")
             except Exception:
                 pass

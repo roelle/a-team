@@ -34,6 +34,17 @@ operator makes it.
 An override is the operator's, like a review waiver: it is refused from
 inside an agent's session (ATEAM_AGENT set), and no agent is offered a tool
 for it.
+
+## Which models, and what the team is told
+
+The roster's `"models": {"allowed": [...], "judge_only": [...]}` bounds
+the choice (downstream ask #18): with `allowed`, an override to anything
+else is refused; a `judge_only` model judges recall, triggers and
+predictions but no agent is put on it. When the runner stops listing an
+agent's model (`list_models`, a host's own listing among them), the agent
+runs on the first of its `fallback_models` the runner still offers
+(ateam.runner), and `model_alerts()` tells the manager once: also when an
+override is within SOON_S of expiring, and once it has.
 """
 import argparse
 import json
@@ -49,6 +60,8 @@ FILE = "models.jsonl"
 ALERTS = "model_alerts.json"
 THRESHOLDS = (80, 100)
 WEEK = 7 * 24 * 3600
+#: How long before an override expires the team is told it will.
+SOON_S = 12 * 3600
 
 
 class ModelError(ValueError):
@@ -136,6 +149,13 @@ def set_model(team_dir, agent: str, model: str, effort: str | None = None,
         raise ModelError(f"no agent named {agent!r} on the roster")
     if not (model or "").strip():
         raise ModelError("give the model to switch to (clear removes an override)")
+    bounds = choice(team_dir)
+    if model.strip() in bounds["judge_only"]:
+        raise ModelError(f"{model.strip()!r} is a judge-only model (roster models.judge_only); "
+                         f"no agent runs on it")
+    if bounds["allowed"] and model.strip() not in bounds["allowed"]:
+        raise ModelError(f"{model.strip()!r} is not in the roster's models.allowed: "
+                         f"{', '.join(bounds['allowed'])}")
     if check:
         check_available(model.strip(), effort, team_dir=team_dir)
     when = None
@@ -155,6 +175,65 @@ def clear(team_dir, agent: str, reason: str = "", by: str | None = None,
     who = _operator_only(by)
     return _append(team_dir, {"ts": _now_iso(now), "agent": agent.strip(), "model": None,
                               "until": None, "reason": reason.strip(), "by": who})
+
+
+def choice(team_dir) -> dict[str, list[str]]:
+    """The roster's bounds on model choice: {"allowed", "judge_only"}."""
+    raw = _roster(team_dir).get("models")
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: [str(m) for m in raw.get(k) or [] if m] for k in ("allowed", "judge_only")}
+
+
+def model_alerts(team_dir, roster_models: dict[str, str | None] | None = None,
+                 now: float | None = None) -> list[dict]:
+    """What the team should hear about its models, each once:
+    {"kind": "expiring" | "expired", "agent", "model", "until"} for an
+    override within SOON_S of its end or past it, and {"kind": "unlisted",
+    "agent", "model"} for an agent set to a model the runner does not list
+    (said again if it comes back and then goes). `roster_models` is each
+    agent's roster model ({agent: model})."""
+    from . import runner as runner_lib
+    now = time.time() if now is None else now
+    latest: dict[str, dict] = {}
+    for row in _rows(team_dir):
+        if row.get("agent"):
+            latest[row["agent"]] = row
+    found = []
+    for agent, row in latest.items():
+        until = _iso_epoch(row.get("until") or "")
+        if not row.get("model") or until is None:
+            continue
+        if until <= now:
+            found.append(("expired", {"kind": "expired", "agent": agent, "model": row["model"],
+                                      "until": row["until"]}))
+        elif until - now <= SOON_S:
+            found.append(("expiring", {"kind": "expiring", "agent": agent, "model": row["model"],
+                                       "until": row["until"]}))
+    unlisted = set()
+    for agent, base in (roster_models or {}).items():
+        model, effort, _ = resolve(team_dir, agent, base, None, now)
+        if model and runner_lib.model_available(model, effort, team_dir=team_dir) is False:
+            unlisted.add(f"unlisted:{agent}:{model}")
+            found.append(("unlisted", {"kind": "unlisted", "agent": agent, "model": model}))
+    state_path = Path(team_dir) / ALERTS
+    out = []
+    with filelock.locked(state_path):
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        for kind, a in found:
+            key = f"{kind}:{a['agent']}:{a['model']}" + (f":{a['until']}" if a.get("until") else "")
+            if not state.get(key):
+                state[key] = _now_iso(now)
+                out.append(a)
+        # listed again: said again if it goes again
+        stale = [k for k in state if k.startswith("unlisted:") and k not in unlisted]
+        for k in stale:
+            del state[k]
+        if out or stale:
+            state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    return out
 
 
 def overrides(team_dir, now: float | None = None) -> dict[str, dict]:
@@ -183,6 +262,14 @@ def resolve(team_dir, agent: str, model: str | None, effort: str | None = None,
 
 
 # --- usage -------------------------------------------------------------------
+
+def _iso_epoch(ts: str) -> float | None:
+    """An override's `until` ("2026-12-15T11:47:58Z") as epoch seconds."""
+    try:
+        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
 
 def _epoch(ts: str) -> float | None:
     try:

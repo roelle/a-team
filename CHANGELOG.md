@@ -7,6 +7,31 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.39.0] - 2026-12-15
+
+### Added
+- **Model choice follows what the runner offers** (downstream ask #18).
+  - **An agent whose model the runner no longer lists** runs on the first
+    of its `fallback_models` the runner does list, as it would for a model
+    cooling after a capacity refusal, until the model is listed again.
+    Every runner's `list_models` counts, including a host's own listing
+    (4.38.0).
+  - **The manager (else the operator) hears once** that an agent's model
+    is unlisted, with what it runs on instead, and again only if the model
+    comes back and goes again. The manager also hears once when an
+    override is within 12 hours of expiring, and once when it has expired
+    (`models.model_alerts`).
+  - **The roster's `"models": {"allowed": [...], "judge_only": [...]}`**
+    bounds an override: a model outside `allowed` is refused, and a
+    `judge_only` model judges recall, triggers and predictions but no agent
+    is put on it.
+
+  Downstream's acceptance test is adopted: with the wanted model missing
+  from the listing, the next turn runs on the first listed fallback and one
+  alert reaches the manager (`evals/test_model_choice.py`). Counting
+  capacity refusals from a host's transcripts stays in that host's runner
+  config, feeding the same cooling.
+
 ## [4.38.0] - 2026-12-15
 
 ### Added
@@ -2185,7 +2210,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.38.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.39.0...HEAD
+[4.39.0]: https://github.com/roelle/a-team/compare/v4.38.0...v4.39.0
 [4.38.0]: https://github.com/roelle/a-team/compare/v4.37.0...v4.38.0
 [4.37.0]: https://github.com/roelle/a-team/compare/v4.36.1...v4.37.0
 [4.36.1]: https://github.com/roelle/a-team/compare/v4.36.0...v4.36.1

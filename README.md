@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.38.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.39.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.38.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.39.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -2185,6 +2185,15 @@ top level, or in an agent's entry, which wins:
              "fallback_models": ["claude-sonnet-5-5", "claude-haiku-5"]}]}
 ```
 
+A model the runner stops listing is treated the same way, for as long as
+it is not listed: the agent runs on the first of its fallbacks the runner
+offers. The manager (else you) hears once that it happened, and again only if
+the model comes back and goes again. The manager also hears once when an
+override is within 12 hours of expiring, and once when it has expired. The
+roster's `"models": {"allowed": [...], "judge_only": [...]}` bounds an
+override: anything outside `allowed` is refused, and a `judge_only` model is
+for judging recall, triggers and predictions, never an agent.
+
 With no `fallback_models` nothing changes: the same model, retried with
 backoff. The Claude and Codex runners switch inside their retry, so no
 backoff is spent waiting on the full model; for the agy and host runners
@@ -2570,7 +2579,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.38.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.39.0"
 python -m ateam.supervisor --version
 ```
 

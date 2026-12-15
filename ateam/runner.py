@@ -475,10 +475,13 @@ class Runner(ABC):
         return [str(m) for m in (v if isinstance(v, list) else [v] if v else []) if m]
 
     def _past_cooldowns(self, agent: str, model: str | None) -> str | None:
+        """`model`, unless it is cooling or the runner no longer lists it:
+        then the first of the agent's fallbacks that is neither."""
         if not model or not self.team_dir:
             return model
         from . import quota
-        if not quota.cooling(self.team_dir, model):
+        if not quota.cooling(self.team_dir, model) \
+                and model_available(model, team_dir=self.team_dir) is not False:
             return model
         for alt in self.fallback_models(agent):
             if alt != model and not quota.cooling(self.team_dir, alt) \
