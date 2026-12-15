@@ -22,6 +22,7 @@ import importlib
 import json
 import os
 import random
+import sys
 import threading
 import time
 import uuid
@@ -386,6 +387,19 @@ class Runner(ABC):
 
     def conversation_id(self, agent: str) -> str | None:
         return self.conversations().get(agent)
+
+    def launch(self, agent: str) -> dict | None:
+        """What this runner would start for `agent`: {"command", "env"}, or
+        None if it cannot say.
+
+        `python -m ateam.runner render` and `... env` print this so an
+        operator can see, before a turn, exactly what the host would be
+        handed -- the argv (placeholders filled) and the environment. The
+        base runner drives its model in-process and has no command line to
+        show, so it returns None; a host runner that shells out overrides
+        this. It must not start anything: it is a description.
+        """
+        return None
 
     def remember_conversation(self, agent: str, conv_id: str) -> None:
         if not conv_id:
@@ -841,3 +855,220 @@ def load(spec: str | None = None, config: dict | None = None) -> Runner:
     if not issubclass(cls, Runner):
         raise SystemExit(f"{spec} is not an ateam.runner.Runner subclass")
     return cls(config)
+
+
+# --- the runner-generic CLI ------------------------------------------------
+#
+#     python -m ateam.runner reset [--no-distill] [--force] AGENT
+#     python -m ateam.runner sessions
+#     python -m ateam.runner render AGENT
+#     python -m ateam.runner env AGENT
+#
+# reset is the operator's escape hatch for a conversation too large to load:
+# distilling needs a turn on that conversation, and a context that big cannot
+# take one, so reset --no-distill retires it directly. It writes the same
+# retired row Runner.reset does, so attribution survives -- the id is retired,
+# not discarded.
+
+def _cli_team_dir(flag: str | None) -> Path:
+    """Same precedence transport, session and supervisor use: flag, then env,
+    then scope. One team, one answer."""
+    if flag:
+        return Path(flag)
+    from . import scope
+    return scope.team_dir(None)
+
+
+def _cli_agents(team_dir: Path) -> list[str]:
+    from . import roster as roster_lib
+    try:
+        doc = roster_lib.load(team_dir / "roster.json")
+    except Exception:
+        return []
+    return [a["name"] for a in doc.get("agents", [])]
+
+
+def _inflight(team_dir: Path) -> dict:
+    try:
+        doc = json.loads((team_dir / "inflight.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _retire(team_dir: Path, agent: str) -> str | None:
+    """Retire `agent`'s conversation: append the retired row and drop it from
+    conversations.json. Returns the retired id, or None if there was none.
+
+    The write is exactly Runner.reset's: the id is recorded in
+    conversations_retired.jsonl before it is removed, so anything that maps a
+    conversation id back to an agent (audit attribution, containment) still
+    finds it after the agent is cycled.
+    """
+    from . import origin
+    convs_path = team_dir / "conversations.json"
+    try:
+        convs = json.loads(convs_path.read_text(encoding="utf-8"))
+        convs = convs if isinstance(convs, dict) else {}
+    except (OSError, ValueError):
+        convs = {}
+    if agent not in convs:
+        return None
+    cid = convs[agent]
+    try:
+        retired = team_dir / "conversations_retired.jsonl"
+        retired.parent.mkdir(parents=True, exist_ok=True)
+        with retired.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "agent": agent, "conversation": cid}) + "\n")
+    except OSError:
+        pass                        # bookkeeping must not block the reset
+    convs = {k: v for k, v in convs.items() if k != agent}
+    convs_path.parent.mkdir(parents=True, exist_ok=True)
+    convs_path.write_text(json.dumps(convs, indent=2, sort_keys=True))
+    origin.forget(team_dir, agent)
+    return cid
+
+
+def _cli_runner(team_dir: Path) -> "Runner":
+    """The runner this team runs on, resolved from the roster (not just the
+    environment), so `render`/`env`/`sessions` describe what a turn would
+    actually use."""
+    spec, config, _ = team_runner(team_dir)
+    return load(spec, config)
+
+
+#: Parts of an environment variable's name that mark its value a secret.
+#: The runners already name the keys that run agents (RUNNER_KEYS below);
+#: this covers those and whatever else the supervisor was started with --
+#: `env` is for inspecting what a host is handed, not for dumping a key.
+#: qa's case found the first list too narrow: GPG_PASSPHRASE, AWS_SESSION,
+#: AUTHORIZATION and COOKIE all name a secret without saying KEY or TOKEN.
+SECRET_NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
+                     "PASS", "CREDENTIAL", "AUTH", "COOKIE", "PRIVATE",
+                     "SESSION")
+
+#: Shown in place of a secret's value, so `env` still says the name is set.
+REDACTED = "<redacted>"
+
+#: The keys that run agents, by the runners' own lists (ateam.runner_acp,
+#: runner_claude, runner_codex). They all match SECRET_NAME_PARTS, but kept
+#: here so a reader can see the set this guard was written for.
+RUNNER_KEYS = ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN",
+               "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+               "CLAUDE_CODE_OAUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+               "GOOGLE_GENERATIVE_AI_API_KEY", "XAI_API_KEY",
+               "OPENROUTER_API_KEY", "OPENCODE_API_KEY", "GROQ_API_KEY",
+               "MISTRAL_API_KEY", "DEEPSEEK_API_KEY")
+
+
+def is_secret_name(name: str) -> bool:
+    """Whether an environment variable's *name* marks its value a secret."""
+    upper = name.upper()
+    return any(part in upper for part in SECRET_NAME_PARTS)
+
+
+def redact_env(env: dict) -> dict:
+    """`env` with the values of secret-looking names replaced by REDACTED.
+
+    The environment a host runner is handed is the supervisor's environment
+    (runner_host._env), which carries the keys that run the agents. `env`
+    prints that so an operator can see what a turn gets, and must not turn a
+    listing into a key dump: the name stays, the value does not.
+    """
+    return {k: (REDACTED if is_secret_name(k) else v) for k, v in env.items()}
+
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(
+        prog="ateam.runner",
+        description="Inspect and reset the team's runner and conversations")
+    ap.add_argument("--team-dir", default=None)
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    p_reset = sub.add_parser(
+        "reset", help="Retire an agent's conversation so the next wake starts fresh")
+    p_reset.add_argument("agent")
+    p_reset.add_argument("--no-distill", action="store_true",
+                         help="Retire without a distill turn (for a conversation "
+                              "too large to load). This is the default behaviour; "
+                              "the flag is accepted so the intent is explicit.")
+    p_reset.add_argument("--force", action="store_true",
+                         help="Retire even while the agent has a turn in flight")
+
+    sub.add_parser("sessions", help="Each agent's conversation id")
+
+    p_render = sub.add_parser(
+        "render", help="The command the runner would start an agent with")
+    p_render.add_argument("agent")
+
+    p_env = sub.add_parser(
+        "env", help="The environment the runner would start an agent with")
+    p_env.add_argument("agent")
+
+    args = ap.parse_args(list(sys.argv[1:] if argv is None else argv))
+    team_dir = _cli_team_dir(args.team_dir)
+    # The runner reads its team from ATEAM_TEAM_DIR (Runner.team_dir), so the
+    # resolved path must be exported or --team-dir is ignored downstream.
+    os.environ["ATEAM_TEAM_DIR"] = str(team_dir)
+    agents = _cli_agents(team_dir)
+
+    if args.command == "sessions":
+        r = _cli_runner(team_dir)
+        convs = r.conversations()
+        for agent in agents:
+            cid = convs.get(agent)
+            print(f"{agent}\t{cid or '(none)'}")
+        return 0
+
+    if args.command in ("render", "env"):
+        if args.agent not in agents:
+            sys.exit(f"unknown agent {args.agent!r}; roster at "
+                     f"{team_dir / 'roster.json'} has: {', '.join(agents) or 'nobody'}")
+        r = _cli_runner(team_dir)
+        launch = r.launch(args.agent)
+        if launch is None:
+            sys.exit(f"the {r.label} runner runs turns in-process and has no "
+                     f"command line to show")
+        if args.command == "render":
+            print(json.dumps({"command": launch["command"],
+                              "deliver": launch.get("deliver", [])}, indent=2))
+        else:
+            print(json.dumps(redact_env(launch["env"]), indent=2, sort_keys=True))
+        return 0
+
+    # reset
+    agent = args.agent
+    if agent not in agents:
+        sys.exit(f"unknown agent {agent!r}; roster at {team_dir / 'roster.json'} "
+                 f"has: {', '.join(agents) or 'nobody'}")
+    if not args.no_distill:
+        # A plain reset would need a distill turn first; that is `cycle`, and
+        # it lives in the supervisor. Point at it rather than silently
+        # dropping the learnings this command was meant to save.
+        sys.exit("reset requires --no-distill (a distill turn is a supervisor "
+                 "operation: use `ateam cli --cycle AGENT` to distill first)")
+    turn = _inflight(team_dir).get(agent)
+    if isinstance(turn, dict) and not args.force:
+        since = turn.get("ts", "?")
+        sys.exit(f"{agent} has a turn in flight (since {since}); retry with "
+                 f"--force to retire its conversation anyway")
+    cid = _retire(team_dir, agent)
+    if cid is None:
+        print(f"{agent}: no live conversation to retire")
+    else:
+        print(f"{agent}: retired conversation {cid}")
+    return 0
+
+
+if __name__ == "__main__":
+    # Run via the real module, not this __main__ copy: `python -m ateam.runner`
+    # would otherwise hold a second Runner class, and every subclass imported
+    # by name (runner_acp, runner_host, ...) would fail issubclass against it.
+    from .runner import main as _main
+    sys.exit(_main())
+

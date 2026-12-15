@@ -267,6 +267,23 @@ class HostRunner(Runner):
         return {**os.environ, **self.extra_env, "ATEAM_AGENT": agent,
                 "ATEAM_TEAM_DIR": str(self.team_dir)}
 
+    def launch(self, agent: str) -> dict | None:
+        """The argv and env the host would be handed to start `agent`.
+
+        Mirrors _start()'s argv (start_argv with the same placeholders filled)
+        and _env(), without running anything. `deliver` is shown too, since
+        that is the other half of what the host is given.
+        """
+        if not self.start_argv:
+            return None
+        command = self._fill(self.start_argv, agent=agent,
+                             model=self.model_for(agent), prompt=self.primer)
+        return {"command": command,
+                "deliver": self._fill(self.deliver_argv, agent=agent,
+                                      conversation="{conversation}",
+                                      model=self.model_for(agent), message=""),
+                "env": self._env(agent)}
+
     @property
     def _seen_path(self) -> Path:
         return self.team_dir / "host_signals.json"

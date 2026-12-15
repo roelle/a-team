@@ -122,6 +122,26 @@ the README for what counts as the public surface.
   (it was seen there on 2026-12-14). A first run by hand still prints the
   full link. The Dockerfile, README and docs/app.md say how to read the
   token in a container.
+- **`python -m ateam.runner`: a runner-generic CLI.** `reset --no-distill
+  [--force] AGENT` retires an agent's conversation without a distill turn —
+  for a conversation too large to load — writing the same retired row
+  `Runner.reset` does so attribution survives; it is refused while the agent
+  has a turn in flight (inflight.json) unless `--force`. `sessions` prints
+  each agent's conversation id, and `render`/`env` show the argv and
+  environment the runner would start an agent with (a new `Runner.launch`,
+  which a host runner overrides). Offline tests in
+  `evals/test_runner_cli.py`; all nine failed before this change and pass
+  after.
+- **`env` redacts secrets.** `env` prints the environment a host runner
+  would be handed, which is the supervisor's own environment and carries
+  the keys that run the agents. It now replaces the value of any
+  secret-looking variable name (KEY, TOKEN, SECRET, PASSWORD, PASS,
+  CREDENTIAL, AUTH, COOKIE, PRIVATE, SESSION) with `<redacted>`, so a
+  listing cannot become a key dump; the names are still shown. The first
+  list named only KEY/TOKEN/SECRET/PASSWORD and a review found it let
+  GPG_PASSPHRASE, AWS_SESSION, AUTHORIZATION and COOKIE through. Five tests
+  in `evals/test_runner_cli.py` cover the leak, the plain-variable case,
+  and the redactor; four fail on the old code.
 
 ## [4.36.1] - 2026-12-15
 
