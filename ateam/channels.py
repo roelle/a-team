@@ -200,6 +200,64 @@ def set_wake(team_dir, name: str, agents) -> list[str]:
     return _edit(team_dir, do)
 
 
+#: How often each kind of digest comes.
+DIGEST_PERIODS = {"daily": 24 * 3600, "weekly": 7 * 24 * 3600}
+
+
+def set_digest(team_dir, name: str, member: str, period: str | None) -> dict:
+    """Give `member` one digest of the channel per period ("daily" or
+    "weekly") instead of a copy of every post; None for every post again.
+    An @mention still reaches them at once (downstream ask #32)."""
+    if period is not None and period not in DIGEST_PERIODS:
+        raise ChannelError(f"a digest is {' or '.join(DIGEST_PERIODS)}, or none")
+
+    def do(chans):
+        if name not in chans:
+            raise ChannelError(f"no channel #{name}")
+        if member not in chans[name].get("members", []):
+            raise ChannelError(f"{member} is not in #{name}")
+        d = dict(chans[name].get("digest") or {})
+        if period:
+            d[member] = period
+        else:
+            d.pop(member, None)
+        if d:
+            chans[name]["digest"] = d
+        else:
+            chans[name].pop("digest", None)
+        return d
+    return _edit(team_dir, do)
+
+
+def digest_text(team_dir, name: str, member: str, since: str) -> str | None:
+    """The digest of #name since `since` for `member`: each thread with new
+    posts, with how many and its first line, and the posts that mention
+    them (already delivered). None when nothing happened. Built from the
+    record, with no model call."""
+    from .record import Record
+    rows = [r for r in Record(team_dir).bus()
+            if r.get("channel") == name and str(r.get("ts") or "") > since and r.get("from") != member]
+    if not rows:
+        return None
+    threads: dict[str, list] = {}
+    for r in rows:
+        threads.setdefault(r.get("thread") or r.get("id"), []).append(r)
+    by_id = {r.get("id"): r for r in Record(team_dir).bus() if r.get("channel") == name}
+    lines = [f"Digest of #{name} since {since}: {len(rows)} post{'s' * (len(rows) != 1)} "
+             f"in {len(threads)} thread{'s' * (len(threads) != 1)}."]
+    for root, posts in sorted(threads.items(), key=lambda kv: kv[1][-1].get("ts") or ""):
+        first = (by_id.get(root) or posts[0])
+        head = " ".join(str(first.get("content") or "").split())[:140]
+        who = sorted({str(p.get("from")) for p in posts})
+        lines.append(f"- [thread {root}] {len(posts)} new, from {', '.join(who)}: {head}")
+    mine = [r for r in rows if member in (r.get("mentions") or [])]
+    if mine:
+        lines.append(f"Mentioning you ({len(mine)}, already delivered): "
+                     + ", ".join(str(r.get("id")) for r in mine[:20]))
+    lines.append("Read a thread with check_inbox's ids, or ask in it.")
+    return "\n".join(lines)
+
+
 def set_topic(team_dir, name: str, topic: str) -> None:
     def do(chans):
         if name not in chans:
@@ -383,7 +441,10 @@ def post(transport, team_dir, channel: str, content: str, kind: str = "work",
                       operator_leading_only(doc)) - {who}
     listening = (set(load(team_dir).get(chan, {}).get("wake") or ()) & set(chan_members)) - {who}
     woke = (named - {"user"} - persons) | listening     # a person is shown it, never woken
-    recipients = sorted((set(chan_members) | woke) - {who, "user"} - persons)
+    # A member on a digest gets this post in the digest, unless it is
+    # addressed to them (ask #32).
+    digesting = set((load(team_dir).get(chan, {}).get("digest") or {})) - woke
+    recipients = sorted((set(chan_members) | woke) - {who, "user"} - persons - digesting)
     params = inspect.signature(transport.post).parameters
     extra = {"predicted": predicted} if predicted and any(
         p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()) else {}

@@ -322,6 +322,15 @@ def set_channel_wake(team_dir, name: str, agents=()) -> list[str]:
         raise OperatorError(str(e)) from None
 
 
+def set_digest(team_dir, name: str, member: str, period: str | None) -> dict:
+    """`member` gets #name as a daily or weekly digest (None: every post)."""
+    _guard()
+    try:
+        return channels_lib.set_digest(team_dir, name, member, period)
+    except channels_lib.ChannelError as e:
+        raise OperatorError(str(e)) from None
+
+
 def set_topic(team_dir, name: str, topic: str) -> None:
     _guard()
     try:

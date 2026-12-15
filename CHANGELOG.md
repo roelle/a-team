@@ -7,6 +7,20 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.48.0] - 2026-12-15
+
+### Added
+- **A channel member can take it as a digest** (downstream ask #32).
+  `actions.set_digest(team_dir, channel, member, "daily" | "weekly" | None)`
+  stops per-post copies to that member. Once a period, the supervisor sends
+  one quiet (`fyi`) digest built from the record, with no model call: each
+  thread with new posts, how many and from whom, its first line, and the
+  posts that mentioned the member. A post that @mentions them, or wakes them
+  through the channel's `wake` list, still reaches them at once. Periods are
+  kept in `digests.json`. Downstream's acceptance test is adopted: a member
+  on a digest gets no per-post copies, one digest per period, and mentions
+  at once (`evals/test_channel_digest.py`).
+
 ## [4.47.0] - 2026-12-15
 
 ### Added
@@ -2445,7 +2459,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.47.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.48.0...HEAD
+[4.48.0]: https://github.com/roelle/a-team/compare/v4.47.0...v4.48.0
 [4.47.0]: https://github.com/roelle/a-team/compare/v4.46.0...v4.47.0
 [4.46.0]: https://github.com/roelle/a-team/compare/v4.45.0...v4.46.0
 [4.45.0]: https://github.com/roelle/a-team/compare/v4.44.0...v4.45.0

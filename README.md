@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.47.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.48.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.47.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.48.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -2133,6 +2133,15 @@ channel's list can wake each other back and forth. The hop budget bounds
 that, but one owner per channel is the usual setup. Direct messages always
 wake, as before.
 
+**Or one member can take a channel as a digest** (downstream ask #32):
+`actions.set_digest(team_dir, "builds", "lead", "daily")` (or `"weekly"`;
+`None` for every post again). That member gets no copy of each post. Once a
+period, the supervisor sends one quiet message, read at the member's next
+wake: each thread with new posts, how many and from whom, its first line,
+and the posts that mentioned them. A post that @mentions the member, or one
+from a channel where they are on the `wake` list, still reaches them at
+once. The digest is built from the record, with no model call.
+
 A channel created with `everyone` (`actions.create_channel(..., everyone=True)`)
 has the whole roster as members and keeps it: an agent added later is in it.
 Removing someone from it makes its member list explicit.
@@ -2731,7 +2740,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.47.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.48.0"
 python -m ateam.supervisor --version
 ```
 

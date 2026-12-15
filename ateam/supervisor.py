@@ -1171,6 +1171,55 @@ class Supervisor:
             except Exception:
                 pass
 
+    def _channel_digests(self, force: bool = False) -> int:
+        """Send each channel member on a digest (channels.set_digest) its digest
+        once its period has passed since the last; quiet, so it is read at the
+        member's next wake rather than waking it. Returns how many went."""
+        from . import channels
+        now = time.monotonic()
+        if not force and now - getattr(self, "_digests_looked_at", 0.0) < 60:
+            return 0
+        self._digests_looked_at = now
+        path = self.team_dir / "digests.json"
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        sent, wall = 0, time.time()
+        try:
+            chans = channels.load(self.team_dir)
+        except Exception:
+            return 0
+        for name, chan in chans.items():
+            for member, period in (chan.get("digest") or {}).items():
+                key = f"{name}|{member}"
+                last = state.get(key)
+                if last is None:
+                    state[key] = wall               # the first period starts now
+                    continue
+                if wall - last < channels.DIGEST_PERIODS.get(period, 86400):
+                    continue
+                since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(last))
+                text = channels.digest_text(self.team_dir, name, member, since)
+                state[key] = wall
+                if not text:
+                    continue
+                try:
+                    bus = load_transport("supervisor")
+                    try:
+                        bus.send_kind(member, text, kind="fyi")
+                    finally:
+                        if hasattr(bus, "close"):
+                            bus.close()
+                    sent += 1
+                except Exception:
+                    pass
+        try:
+            path.write_text(json.dumps(state), encoding="utf-8")
+        except OSError:
+            pass
+        return sent
+
     def _model_choice_alerts(self) -> None:
         """Tell the manager (else the user) once when an override is about to
         expire or has, and when the runner stops listing an agent's model."""
@@ -2556,6 +2605,7 @@ class Supervisor:
             self._heartbeat()
             self._apply_model_changes()
             self._model_allowance_alerts()
+            self._channel_digests()
             self._sweep_due_tasks()
             reaped = self._reap()
             self._schedule_memory_reviews()
