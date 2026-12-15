@@ -5,7 +5,8 @@
     python -m ateam.chat --team-dir PATH       # or a team directory directly
 
 Binds to 127.0.0.1 (or --host) and prints a URL with a one-time token
-(--open also opens it); the browser keeps it as a cookie. Every API call needs it, every state-changing call must be
+(--open also opens it; with --no-open or ATEAM_TOKEN it prints where the
+token is instead, so a service's log does not carry it); the browser keeps it as a cookie. Every API call needs it, every state-changing call must be
 JSON (which a cross-site form cannot send), and the Host header must be a
 name this server answers to (see Handler._local) -- this server can post as
 you to a team of agents with shells, so a web page you happen to have open
@@ -126,7 +127,9 @@ class App:
         # signed in. Taken out of the environment at once: supervisors this
         # app starts inherit it, and an agent with a shell must not be able
         # to post as the operator.
-        self.token = os.environ.pop("ATEAM_TOKEN", "") or secrets.token_urlsafe(18)
+        given = os.environ.pop("ATEAM_TOKEN", "")
+        self.token_given = bool(given)   # the operator already has it
+        self.token = given or secrets.token_urlsafe(18)
         self._teams: dict[str, Team] = {}
         self._news_cache: dict[str, tuple] = {}
         self._mention_memo: dict[str, tuple] = {}
@@ -989,6 +992,24 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+def token_path() -> Path:
+    """Where a generated token goes when it is not printed: beside the
+    people file, readable only by this user."""
+    return people.path().with_name("token")
+
+
+def write_token(token: str) -> Path:
+    p = token_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(token + "\n")
+    os.replace(tmp, p)
+    return p
+
+
 def serve(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
     Handler.app = app
     app.host = host
@@ -1042,9 +1063,22 @@ def main(argv=None) -> int:
     httpd = serve(app, a.host, a.port)
     names = ", ".join(app.refresh()) or "none found"
     shown = "127.0.0.1" if a.host in ("0.0.0.0", "::", "") else a.host
-    url = f"http://{'[' + shown + ']' if ':' in shown else shown}:{httpd.server_address[1]}/?token={app.token}"
+    base = f"http://{'[' + shown + ']' if ':' in shown else shown}:{httpd.server_address[1]}/"
+    url = f"{base}?token={app.token}"
+    # A service's output goes to a log others can read, so the token is
+    # printed only on a first run by hand, where the link is the way in.
+    if app.token_given:
+        where = "the ATEAM_TOKEN it was started with"
+    elif a.open is False:
+        try:
+            where = f"the contents of {write_token(app.token)} (only this user can read it)"
+        except OSError as e:
+            sys.exit(f"a-team: could not write the token to {token_path()}: {e}; "
+                     f"set ATEAM_TOKEN to choose one")
+    else:
+        where = None
     print(f"a-team: {len(app.refresh())} team(s) ({names})\n"
-          f"open  {url}", flush=True)
+          f"open  {url if where is None else f'{base} with ?token= {where}'}", flush=True)
     if not is_loopback(a.host):
         print(f"a-team: listening on {a.host}, beyond this machine, over plain "
               f"HTTP. Anyone who can reach it and has that URL can post as "

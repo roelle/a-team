@@ -51,8 +51,11 @@ python3 -m venv .venv
 
 It lists every team under `~/a-teams` (or `--teams-root DIR`, or
 `--team-dir PATH`, repeatable) and prints a URL with a one-time token. Open
-that URL (or pass `--open` and it opens it for you; `--no-open` is the
-default); the browser keeps the token as a cookie. `--host ADDR` and
+that URL (or pass `--open` and it opens it for you); the browser keeps the
+token as a cookie. With `--no-open`, as a service or in a container, the token
+is not printed, since the log may be readable by others: it goes to
+`~/.config/a-team/token` (only you can read it) and the printed URL says to add
+`?token=` with it. A token you set with `ATEAM_TOKEN` is never printed either. `--host ADDR` and
 `--port N` choose where it listens.
 
 **Start team** launches `python -m ateam.supervisor --daemon` for the team.

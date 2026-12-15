@@ -4,7 +4,9 @@
 #   docker build -t a-team .
 #   docker run -p 127.0.0.1:8765:8765 -v a-team:/data -e GEMINI_API_KEY a-team
 #
-# Open the URL it prints, which has the token. Works the same with podman.
+# Open the URL it prints with ?token= and the token, which is kept out of the
+# log: docker exec <container> cat /home/ateam/.config/a-team/token
+# Works the same with podman.
 FROM python:3.13-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \

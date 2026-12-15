@@ -1,5 +1,6 @@
 """The server, end to end over HTTP, against a real (temporary) team directory."""
 import http.client
+import os
 import json
 import threading
 import time
@@ -335,16 +336,19 @@ def test_the_command_line_takes_host_and_no_open(team):
     import subprocess
     import sys
     root, *_ = team
+    people = root.parent / "config" / "people.json"
+    env = {**os.environ, "ATEAM_PEOPLE": str(people)}
+    env.pop("ATEAM_TOKEN", None)
     p = subprocess.Popen([sys.executable, "-m", "ateam.chat", "--teams-root", str(root),
                           "--host", "127.0.0.1", "--port", "0", "--no-open",
                           "--allow-host", "Box.Tailnet.ts.net"],
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
     try:
         p.stdout.readline()
-        url = p.stdout.readline().split()[-1]
+        url = p.stdout.readline().split()[1]
         assert url.startswith("http://127.0.0.1:") and ":0/" not in url, url
         port = int(url.split(":")[2].split("/")[0])
-        token = url.split("token=")[1]
+        token = people.with_name("token").read_text().strip()
         assert call(port, "GET", "/api/teams", token=token)[0] == 200
         assert call(port, "GET", "/api/teams", token=token, host="box.tailnet.ts.net")[0] == 200
         assert call(port, "GET", "/api/teams", token=token, host="other.ts.net")[0] == 403

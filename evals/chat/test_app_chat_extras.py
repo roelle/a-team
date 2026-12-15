@@ -3,6 +3,7 @@ bookmarks, and artifact paths -- over HTTP."""
 import base64
 import http.client
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -258,8 +259,9 @@ def test_a_team_that_cannot_start_does_not_stop_the_others(fresh, monkeypatch):
 def test_sigterm_ends_the_server_promptly(tmp_path):
     import signal
     import sys
+    env = {**os.environ, "ATEAM_PEOPLE": str(tmp_path / "people.json")}
     p = subprocess.Popen([sys.executable, "-m", "ateam.chat", "--teams-root", str(tmp_path),
-                          "--port", "0", "--no-open"], stdout=subprocess.PIPE, text=True)
+                          "--port", "0", "--no-open"], stdout=subprocess.PIPE, text=True, env=env)
     p.stdout.readline()
     p.stdout.readline()
     p.send_signal(signal.SIGTERM)

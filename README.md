@@ -38,7 +38,7 @@ docker build -t a-team .
 docker run -p 127.0.0.1:8765:8765 -v a-team:/data -e GEMINI_API_KEY a-team
 ```
 
-`podman` takes the same commands. Open the URL it prints, which carries the token. Teams live on the `a-team` volume and come back when the container restarts, except any you stopped on purpose. Use `-e ANTHROPIC_API_KEY` for Claude. The Antigravity CLI needs its own sign-in, so it is not in the image.
+`podman` takes the same commands. Open the URL it prints with `?token=` and the token, which stays out of the log: `docker exec <container> cat /home/ateam/.config/a-team/token`. Teams live on the `a-team` volume and come back when the container restarts, except any you stopped on purpose. Use `-e ANTHROPIC_API_KEY` for Claude. The Antigravity CLI needs its own sign-in, so it is not in the image.
 
 Keep the `127.0.0.1` in `-p`. The app is plain HTTP, and anyone who reaches it with a link can direct agents that run commands in the container.
 
