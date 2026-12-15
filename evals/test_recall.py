@@ -580,3 +580,38 @@ def test_the_record_sums_recall_per_day_and_per_memory(team):
     assert (today["wakes"], today["offered"], today["memories"], today["misses"]) == (2, 1, 1, 1)
     assert st["memories"]["stats-ab"]["offered"] == 1 and st["memories"]["parser-ship"]["missed"] == 1
     assert "other" not in st["memories"] and st["misses"][0]["memory"] == "parser-ship"
+
+
+def test_a_miss_check_that_finishes_after_the_team_changed_records_in_its_own_team(team, tmp_path, monkeypatch):
+    """The miss check runs off the supervisor's thread and may outlive it.
+    What it records belongs to the team it started in, not to whichever
+    team ATEAM_TEAM_DIR names by the time it finishes."""
+    import threading
+    from types import SimpleNamespace
+    recall_on(team)
+    gate = threading.Event()
+
+    class Gated(Fake):
+        def ask(self, prompt):
+            gate.wait(5)
+            return super().ask(prompt)
+    monkeypatch.setattr(recall, "Gemini", lambda cfg: Gated())
+    save(team, "coder", "stats-ab", "A/B results need a power check",
+         "Check sample size and variance before calling a winner of an experiment.")
+    sup = Supervisor(AGENTS, ScriptedRunner({}), quiet=True, require_review=False)
+    try:
+        cfg = recall.config(team)
+        msg = SimpleNamespace(sender="user", kind="message",
+                              content="Did variant B win the experiment? Small sample, high variance.")
+        last = {"query": "which variant won", "rid": "r1", "picked": [], "shown": set()}
+        done = sup._background(sup._check_miss, "coder", cfg, [msg], last)
+        other = tmp_path / "teams" / "other" / "team"
+        other.mkdir(parents=True)
+        monkeypatch.setenv("ATEAM_TEAM_DIR", str(other))
+        gate.set()
+        done.result(5)
+    finally:
+        gate.set()
+        sup.close()
+    assert not (other / "events.jsonl").exists(), "the miss landed in the team that came after"
+    assert events_of(team, "recall_miss")

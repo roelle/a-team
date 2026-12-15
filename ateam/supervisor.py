@@ -724,6 +724,13 @@ class Supervisor:
         self.team_dir = scope.team_dir(team_dir)
         from . import observer as observer_lib
         self.observer = observer or getattr(runner, "_observer", None) or observer_lib.load()
+        # A file observer left to itself reads ATEAM_TEAM_DIR at each write,
+        # and the recall checks write from threads that may outlive this
+        # supervisor: what they record must land in this team, not in
+        # whichever one the environment names by the time they finish.
+        if observer is None and hasattr(type(self.observer), "team_dir") \
+                and isinstance(getattr(self.observer, "config", None), dict):
+            self.observer.config.setdefault("team_dir", str(self.team_dir))
         if hasattr(runner, "observer"):
             runner.observer = self.observer
         self.reviews_path = self.team_dir / "reviews.jsonl"
