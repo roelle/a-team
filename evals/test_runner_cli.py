@@ -195,6 +195,26 @@ def test_redact_env_covers_names_qa_found_missing():
     assert out["NORMAL"] == "keep"
 
 
+def test_redact_env_redacts_credentials_inside_a_url():
+    """A URL value carries a password with no secret word in its name.
+
+    DATABASE_URL, REDIS_URL and the like: no name part catches them, so the
+    value's shape (`user:pass@`, user possibly empty) is what is redacted.
+    """
+    env = {"DATABASE_URL": "postgres://alice:s3cr3t@db.internal:5432/app",
+           "REDIS_URL": "redis://:topsecret@cache:6379/0",
+           "PLAIN_URL": "https://example.com/path",
+           "MAILTO_LIKE": "user@host.com",
+           "HOME": "/home/x"}
+    out = runner_lib.redact_env(env)
+    assert out["DATABASE_URL"] == runner_lib.REDACTED
+    assert out["REDIS_URL"] == runner_lib.REDACTED
+    # No credentials: still shown, so `env` stays useful.
+    assert out["PLAIN_URL"] == "https://example.com/path"
+    assert out["MAILTO_LIKE"] == "user@host.com"
+    assert out["HOME"] == "/home/x"
+
+
 def test_env_end_to_end_does_not_leak_a_passphrase(tmp_path):
     """F2, through the real CLI: a passphrase in the env is redacted."""
     team = _team(tmp_path / "team", conversations={"alice": "conv-aaa"})

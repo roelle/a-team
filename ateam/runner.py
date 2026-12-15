@@ -22,6 +22,7 @@ import importlib
 import json
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -919,6 +920,11 @@ SECRET_NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD",
 #: Shown in place of a secret's value, so `env` still says the name is set.
 REDACTED = "<redacted>"
 
+#: A value with credentials inside a URL -- `scheme://user:pass@host`. No
+#: name part catches DATABASE_URL, so the value's shape is checked too. The
+#: user may be empty (`redis://:pass@host`).
+_URL_CREDS = re.compile(r"^\w+://[^/@\s]*:[^/@\s]+@")
+
 #: The keys that run agents, by the runners' own lists (ateam.runner_acp,
 #: runner_claude, runner_codex). They all match SECRET_NAME_PARTS, but kept
 #: here so a reader can see the set this guard was written for.
@@ -936,15 +942,29 @@ def is_secret_name(name: str) -> bool:
     return any(part in upper for part in SECRET_NAME_PARTS)
 
 
+def looks_secret_value(value) -> bool:
+    """Whether a value itself carries a credential, whatever its name.
+
+    Only the case a name cannot catch and that is common on a real host: a
+    URL with `user:pass@` in it (DATABASE_URL, REDIS_URL, ...). Everything
+    else is judged by name, so a long random value with an innocent name is
+    not our business to guess at.
+    """
+    return isinstance(value, str) and bool(_URL_CREDS.match(value))
+
+
 def redact_env(env: dict) -> dict:
     """`env` with the values of secret-looking names replaced by REDACTED.
 
     The environment a host runner is handed is the supervisor's environment
     (runner_host._env), which carries the keys that run the agents. `env`
     prints that so an operator can see what a turn gets, and must not turn a
-    listing into a key dump: the name stays, the value does not.
+    listing into a key dump: the name stays, the value does not. A value
+    with an embedded credential (a URL's `user:pass@`) is redacted even when
+    its name says nothing, so DATABASE_URL does not slip through.
     """
-    return {k: (REDACTED if is_secret_name(k) else v) for k, v in env.items()}
+    return {k: (REDACTED if is_secret_name(k) or looks_secret_value(v) else v)
+            for k, v in env.items()}
 
 
 
