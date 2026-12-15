@@ -105,11 +105,37 @@ def test_a_merge_keeps_the_triggers_of_what_it_merged(team):
     assert triggers.of(t["read_memory"]({"name": "k8s"})) == ["Bash(kubectl *)", "Bash(helm *)"]
 
 
-def test_a_memory_with_triggers_is_not_recalled_on_a_wake(team):
+def recallable(team, **cfg):
+    return sorted(m["name"] for m in AgentRecall(team, "coder", cfg).memories())
+
+
+def test_a_memory_with_triggers_is_recalled_on_a_wake_until_a_trigger_shows_it(team):
+    """Downstream ask #31: a memory whose trigger never fired was out of
+    wake recall altogether. Now it is a candidate (the judge still decides)
+    until a trigger has put it in front of the agent in this conversation."""
     remember_kubectl(team)
     tools(team)["save_memory"]({"name": "user-prefs", "description": "d", "content": "short replies"})
-    names = [m["name"] for m in AgentRecall(team, "coder", {}).memories()]
-    assert names == ["user-prefs"]
+    assert recallable(team) == ["kubectl-gotchas", "user-prefs"]
+    kubectl(team)                                               # shown before the call
+    assert recallable(team) == ["user-prefs"]
+    assert recallable(team, include_triggered=False) == ["user-prefs"]
+    triggers.rearm(team, "coder", "compacted")                  # out of sight again
+    assert recallable(team) == ["kubectl-gotchas", "user-prefs"]
+
+
+def test_a_memory_dropped_past_max_memories_is_not_counted_as_shown(team):
+    """Downstream: of 3 held-out cases recall missed, 2 were memories that
+    matched but lost to the 5-memory cap, then counted as shown."""
+    for i in range(6):
+        tools(team)["save_memory"]({"name": f"kube-{i}", "description": "kubectl lesson",
+                                    "content": f"lesson {i}", "triggers": "Bash(kubectl *)"})
+    triggers.forget_cache()
+    first = kubectl(team)
+    shown_first = {f"kube-{i}" for i in range(6) if f"lesson {i}" in first}
+    assert len(shown_first) == 5
+    (dropped,) = {f"kube-{i}" for i in range(6)} - shown_first
+    assert recallable(team) == [dropped]                        # still a wake candidate
+    assert f"lesson {dropped[-1]}" in kubectl(team, "kubectl get pods")    # and shown next
 
 
 # --- the first matching call is held ------------------------------------------------

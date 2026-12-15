@@ -582,6 +582,31 @@ def _save(path: Path, state: dict) -> None:
     os.replace(tmp, path)
 
 
+def _still_shown(seen: dict | None, cfg: dict, now: float, ctx) -> bool:
+    """Whether a memory shown at `seen` is still in front of the agent: not
+    as long ago as rearm_hours, and not rearm_tokens of context since."""
+    return bool(seen) and now - seen.get("ts", 0) < cfg["rearm_hours"] * 3600 and not (
+        ctx is not None and isinstance(seen.get("context"), int)
+        and ctx - seen["context"] >= cfg["rearm_tokens"])
+
+
+def shown_memories(team_dir, agent: str, now: float | None = None) -> set[str]:
+    """Names of the agent's memories a trigger has put in front of it and
+    that are still there, in its current conversation. Never raises."""
+    try:
+        cfg = config(team_dir)
+        if cfg is None:
+            return set()
+        state = _load(_path(team_dir, agent))
+        if state.get("conversation") != _conversation(team_dir, agent):
+            return set()
+        now, ctx = time.time() if now is None else now, context_tokens(team_dir, agent)
+        return {k.split(":")[1] for k, seen in (state.get("shown") or {}).items()
+                if k.startswith("memory:") and _still_shown(seen, cfg, now, ctx)}
+    except Exception:
+        return set()
+
+
 def check(team_dir, agent: str, tool: str, args: dict, now: float | None = None) -> str:
     """What `agent` should have in front of it before this call and may
     not: the text to show, now marked shown; "" when there is nothing.
@@ -609,19 +634,16 @@ def check(team_dir, agent: str, tool: str, args: dict, now: float | None = None)
             if ctx is not None:
                 state["context"] = ctx
             shown = state.setdefault("shown", {})
-            due = []
-            for h in hits:
-                seen = shown.get(h["key"])
-                if seen and now - seen.get("ts", 0) < cfg["rearm_hours"] * 3600 and not (
-                        ctx is not None and isinstance(seen.get("context"), int)
-                        and ctx - seen["context"] >= cfg["rearm_tokens"]):
-                    continue
-                due.append(h)
-                shown[h["key"]] = {"ts": now, "context": ctx}
+            due = [h for h in hits if not _still_shown(shown.get(h["key"]), cfg, now, ctx)]
             if not due:
                 return ""
+            due, dropped = ranked(team_dir, agent, due, int(cfg.get("max_memories") or 0))
+            # Only what is shown counts as shown: a memory dropped past
+            # max_memories is still unseen, for its next call and for wake
+            # recall (4.37.0; before, it was marked and lost until a rearm).
+            for h in due:
+                shown[h["key"]] = {"ts": now, "context": ctx}
             _save(path, state)
-        due, dropped = ranked(team_dir, agent, due, int(cfg.get("max_memories") or 0))
         _record(team_dir, agent, tool, args or {}, due, dropped)
         return render(due, tool_name(tool), cfg["max_chars"])
     except Exception:

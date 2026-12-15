@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.1"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.37.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.1"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.37.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -1680,8 +1680,8 @@ message to the operator. Loaded at every wake, they cost tokens each
 time and were a long way back in the context by the time the call came;
 on a hard tool the agent made the call wrong, read the error and tried
 again, which took longer than reading the memory would have. Triggers
-tie a memory to its calls. The memory leaves wake recall, and the first
-matching call is held while the agent reads it:
+tie a memory to its calls, and the first matching call is held while the
+agent reads it:
 
 ```
 [held: this Bash call did not run. Here is what you have on it. Read
@@ -1696,6 +1696,14 @@ Always pass --context staging; the default context is production.
 ```
 
 The agent makes the call again, and that one goes through.
+
+A memory with triggers stays a wake-recall candidate (the recall judge
+still decides) until a trigger has shown it in the current conversation:
+a trigger that never fires does not hide a lesson that applies.
+`"memory_recall": {"include_triggered": false}` keeps such memories out of
+wake recall altogether, as before 4.37.0. Only the memories a held call
+shows count as shown: one dropped past `max_memories` comes up at the next
+matching call, and in wake recall meanwhile.
 
 - `save_memory` and `merge_memories` take `triggers`, written like
   Claude Code permission rules: `Tool` or `Tool(pattern)`, several
@@ -2541,7 +2549,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.1"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.37.0"
 python -m ateam.supervisor --version
 ```
 

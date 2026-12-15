@@ -7,6 +7,38 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.37.0] - 2026-12-15
+
+### Changed
+- **A memory with triggers is a wake-recall candidate until a trigger has
+  shown it** (downstream ask #31; `memory_recall.include_triggered`,
+  default on). Since 4.17.0 a memory that named the calls it is about left
+  wake recall altogether, so one whose trigger never fired never came up.
+  Now it stays a candidate, and the recall judge still decides, until a
+  trigger has put it in front of the agent in the current conversation
+  and that is still in view (the same rearm rules: a new conversation,
+  compaction, `rearm_hours`, `rearm_tokens`). `"include_triggered": false`
+  restores the old rule.
+
+### Fixed
+- **A memory dropped past `max_memories` is no longer counted as shown.**
+  A held call marked every matching memory shown, including the ones
+  ranked past the cap and left out, so those did not come up again until
+  a rearm. Downstream lost 2 of 3 held-out recall cases this way on
+  4.27.0. Now only what is shown is marked, and a dropped memory comes up
+  at the next matching call and is a wake-recall candidate meanwhile. Both
+  paths are tests in `evals/test_memory_triggers.py`. Downstream's own
+  eval is the check that matters: please rerun the 3 held-out cases.
+- **The login token stays out of service logs** (from a background fix
+  session). With `--no-open`, or a token from `ATEAM_TOKEN`, the startup
+  line prints the URL without the token and says where the token is: the
+  `ATEAM_TOKEN` the server started with, or `~/.config/a-team/token`
+  (mode 0600) for a generated one. Under systemd that line went to the
+  journal, where anyone who could read it could take the operator's token
+  (it was seen there on 2026-12-14). A first run by hand still prints the
+  full link. The Dockerfile, README and docs/app.md say how to read the
+  token in a container.
+
 ## [4.36.1] - 2026-12-15
 
 ### Fixed
@@ -2128,7 +2160,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.36.1...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.37.0...HEAD
+[4.37.0]: https://github.com/roelle/a-team/compare/v4.36.1...v4.37.0
 [4.36.1]: https://github.com/roelle/a-team/compare/v4.36.0...v4.36.1
 [4.36.0]: https://github.com/roelle/a-team/compare/v4.35.1...v4.36.0
 [4.35.1]: https://github.com/roelle/a-team/compare/v4.35.0...v4.35.1

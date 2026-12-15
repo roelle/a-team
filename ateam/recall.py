@@ -167,6 +167,9 @@ DEFAULTS = {"embed": "gemini-embedding-2", "judge": "gemini-3.8-flash", "dims": 
             "candidates": "auto", "max": 3, "body_chars": 1200, "key_env": "GEMINI_API_KEY",
             "timeout": 20, "judge_via": "auto", "agy_model": "gemini-3.8-flash-low",
             "agy_binary": "agy", "used_sample": 0.25, "wait": 5,
+            # A memory with triggers is a wake-recall candidate too until a
+            # trigger has shown it in this conversation (downstream ask #31).
+            "include_triggered": True,
             "fast": "shadow", "fast_explore": 2,
             # An OpenAI-compatible judge (judge_via "openai"): the endpoint
             # root, e.g. "https://openrouter.ai/api/v1". The model is "judge"
@@ -562,12 +565,15 @@ class AgentRecall:
         from .memory import extract_provenance
         store = self._open_store()
         _, muted = trigger_learn.standing(self.team_dir, self.agent)
+        include = bool(self.cfg.get("include_triggered", True))
+        shown = triggers.shown_memories(self.team_dir, self.agent) if include else set()
         try:
             out = []
             for e in store.index():
                 raw = store.read(e.name) or ""
-                if any((e.name, t) not in muted for t in triggers.of(raw)):
-                    continue            # it comes up before its calls, not on a wake
+                if any((e.name, t) not in muted for t in triggers.of(raw)) and (
+                        not include or e.name in shown):
+                    continue            # it came up before its call, or only does
                 if memory_meta.pinned(raw):
                     continue            # on every wake already
                 when, why, body = extract_provenance(raw)
