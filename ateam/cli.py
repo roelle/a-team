@@ -22,7 +22,7 @@ def main(argv=None) -> int:
         from .starter import main as run
     elif head == "plugin":
         from .install_plugin import main as plugin
-        return plugin()
+        return plugin(rest)
     else:
         from .chat.server import main as app
         return app(args)

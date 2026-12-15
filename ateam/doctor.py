@@ -569,7 +569,13 @@ def main(argv=None) -> int:
                     help="probe as this agent (default: the first on the roster)")
     ap.add_argument("--team-dir", default=None)
     ap.add_argument("--brief-lines", type=int, default=40)
+    ap.add_argument("--integrity", nargs="?", const="", metavar="DIR",
+                    help="check the plugin install against the hashes it was installed "
+                         "with (default: where plugin/install.sh puts it) and exit")
     a = ap.parse_args(argv)
+    if a.integrity is not None:
+        from . import install_check
+        return install_check.main(["--integrity", a.integrity or str(install_check.default_install_dir())])
 
     team_dir = scope.team_dir(a.team_dir)
     os.environ["ATEAM_TEAM_DIR"] = str(team_dir)

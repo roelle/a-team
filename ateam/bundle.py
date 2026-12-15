@@ -40,7 +40,7 @@ TEAM_SERVERS = ("memory", "bus", "tasks", "self")
 PASSED_ENV = ("ATEAM_TEAM", "ATEAM_TEAMS_ROOT", "ATEAM_DURABLE_DIR", "ATEAM_AUDIT_LOG",
               "ATEAM_BUS_TRANSPORT", "ATEAM_BUS_CONFIG", "ATEAM_MEMORY_STORE",
               "ATEAM_MEMORY_CONFIG")
-FORMATS = ("json", "claude", "opencode", "codex", "acp")
+FORMATS = ("json", "claude", "opencode", "codex", "acp", "hooks")
 
 
 def _roster(team_dir) -> dict:
@@ -134,6 +134,16 @@ def render(b: dict, fmt: str):
     if fmt == "acp":               # ACP's session/new mcpServers
         return [{"name": s["name"], "command": s["command"], "args": s["args"],
                  "env": [{"name": k, "value": v} for k, v in s["env"].items()]} for s in servers]
+    if fmt == "hooks":             # a host's hooks file (agy's hooks.json shape)
+        team = next((s for s in b["servers"] if s.get("team")), None)
+        env = dict(team["env"]) if team else {}
+        py = team["command"] if team else sys.executable
+        def hook(module, *args, timeout=10):
+            return {"command": " ".join([py, "-m", module, *args]), "timeout": timeout, "env": env}
+        return {"a-team": {
+            "PreToolUse": [{"matcher": "*", "hooks": [hook("ateam.hook_pre_tool_use")]}],
+            "PostToolUse": [{"matcher": "*", "hooks": [hook("ateam.hook_step", "tool", timeout=5)]}],
+            "PreInvocation": [hook("ateam.hook_step", "model", timeout=5)]}}
     raise ValueError(f"format is one of {', '.join(FORMATS)}")
 
 

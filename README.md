@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.44.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.45.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.44.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.45.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -987,6 +987,18 @@ configured is skipped:
 | `archive` | a conversation is retired | `{conversation, agent}` | |
 | `mark_read` | a turn ended without a message or @mention to the operator | `{conversation, agent}` | |
 | `judge` | recall, trigger and prediction judging with `"judge_via": "runner"` | `{prompt, model}` | the model's answer |
+
+A host that reads a hooks file gets one per agent from
+`python -m ateam.install_plugin --hooks-out FILE --agent NAME`: the team's
+pre-tool hook (`ateam.hook_pre_tool_use`), post-tool hook and pre-model hook
+(`ateam.hook_step`), with that agent's identity in their env. It is rendered
+from the agent's bundle. A host that reports a tool's failure only as text
+can name it with the roster's `"error_patterns"` (regular expressions,
+team-wide and per agent), and a matching result is recorded as an error. The
+agy plugin's install records a hash of each module it copies;
+`python -m ateam.doctor --integrity [DIR]` (or `ateam.install_check
+--integrity DIR`) then lists any file changed, gone or added since. It needs
+no source checkout to compare against, unlike `--drift`.
 
 A verb that fails is recorded as a `host_verb` event, and the turn goes
 on. With `judge`, a team on any host judges with the host's own model and
@@ -2686,7 +2698,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.44.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.45.0"
 python -m ateam.supervisor --version
 ```
 

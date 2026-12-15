@@ -25,7 +25,9 @@ whichever of these the host sends:
     time:   "duration_ms" | "durationMs" | "duration_s"
 
 A host whose payload carries neither is recorded with the call alone, which
-still says what the agent did and in what order.
+still says what the agent did and in what order. A host that reports a
+tool's failure only as text: the roster's "error_patterns" (regular
+expressions, team-wide and per agent) turn a matching result into an error.
 
 The hooks run in a person's own agy sessions too, wherever the plugin is
 installed, so anything not a team agent leaves at once. Exits 0 whatever
@@ -174,6 +176,21 @@ def outcome(payload: dict) -> tuple[str | None, str | None]:
     return _say(res), None
 
 
+def _looks_failed(team_dir, agent: str, text: str) -> bool:
+    """A host that reports a tool's failure only as text: the roster's
+    "error_patterns" (regular expressions, team-wide and per agent) say
+    which results are errors. Downstream ask #19."""
+    import re
+    try:
+        from . import policy
+        roster = policy.load_roster(team_dir)
+        entry = next((a for a in roster.get("agents", []) if a.get("name") == agent), {})
+        pats = list(roster.get("error_patterns") or []) + list(entry.get("error_patterns") or [])
+        return any(re.search(p, text, re.M) for p in pats if isinstance(p, str) and p)
+    except (Exception, re.error):
+        return False
+
+
 def record(team_dir, agent: str, tool: str, args: dict, payload: dict) -> None:
     """Put the call on the record, in a supervised turn whose runner does
     not record its calls itself. Never raises."""
@@ -183,6 +200,8 @@ def record(team_dir, agent: str, tool: str, args: dict, payload: dict) -> None:
         if not turn or turn.get("calls"):
             return
         result, error = outcome(payload)
+        if result and error is None and _looks_failed(team_dir, agent, result):
+            result, error = None, result
         ms = next((payload[k] for k in ("duration_ms", "durationMs")
                    if isinstance(payload.get(k), (int, float))), None)
         secs = ms / 1000 if ms is not None else payload.get("duration_s")

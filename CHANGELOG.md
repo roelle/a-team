@@ -7,6 +7,26 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.45.0] - 2026-12-15
+
+### Added
+- **Hooks files, error patterns and an integrity check, for hosts with
+  hooks** (downstream ask #19).
+  - `python -m ateam.install_plugin --hooks-out FILE --agent NAME` writes a
+    hooks file with the team's pre-tool, post-tool and pre-model hooks, and
+    the agent's identity in their env. It is one more rendering of the
+    agent's bundle (`ateam.bundle`, format `hooks`); `a-team plugin` passes
+    its arguments through.
+  - The roster's `"error_patterns"` (regular expressions, team-wide and per
+    agent) make `hook_step` record a matching tool result as an error, for
+    hosts that report failures only as text. This is downstream's
+    acceptance test.
+  - The agy plugin's install records a sha256 per module it copies
+    (`MANIFEST.sha256.json`), and `python -m ateam.doctor --integrity [DIR]`
+    (or `ateam.install_check --integrity DIR`) lists files changed, gone or
+    added since, with no source checkout needed. It extends `--drift`
+    rather than adding a second checker.
+
 ## [4.44.0] - 2026-12-15
 
 ### Added
@@ -2383,7 +2403,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.44.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.45.0...HEAD
+[4.45.0]: https://github.com/roelle/a-team/compare/v4.44.0...v4.45.0
 [4.44.0]: https://github.com/roelle/a-team/compare/v4.43.0...v4.44.0
 [4.43.0]: https://github.com/roelle/a-team/compare/v4.42.0...v4.43.0
 [4.42.0]: https://github.com/roelle/a-team/compare/v4.41.0...v4.42.0

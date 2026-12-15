@@ -49,6 +49,7 @@ cp -r "$PLUGIN_SRC/." "$PLUGIN_DST/"
 for m in "${PURE_MODULES[@]}"; do
   cp "$ATEAM_HOME/ateam/$m" "$PLUGIN_DST/ateam/$m"
 done
+PYTHONPATH="$ATEAM_HOME" "$PYTHON" -m ateam.install_check --write-manifest "$PLUGIN_DST" >/dev/null
 
 sed -e "s|__PYTHON__|$PYTHON|g" -e "s|__ATEAM_HOME__|$PLUGIN_DST|g" \
     "$HERE/mcp_config.template.json" > "$PLUGIN_DST/mcp_config.json"

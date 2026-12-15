@@ -20,6 +20,7 @@ import walk that only reads `import` statements.
     python -m ateam.install_check --list            # module names, one per line
     python -m ateam.install_check --verify <dir>    # is that install complete?
     python -m ateam.install_check --drift <dir>     # does it match this repo?
+    python -m ateam.install_check --integrity <dir> # does it match its own manifest?
 
 `--drift` answers the question that cost the most: not "is the install broken"
 but "is the install *this code*". An install three commits behind fails nothing
@@ -213,6 +214,40 @@ def drift(install_dir: Path, src: Path = SRC) -> list:
     return out
 
 
+MANIFEST = "MANIFEST.sha256.json"
+
+
+def write_manifest(install_dir: Path) -> Path:
+    """Record each installed module's sha256 beside it, at install time."""
+    import hashlib
+    import json
+    pkg = install_dir / "ateam" if (install_dir / "ateam").is_dir() else install_dir
+    doc = {f.name: hashlib.sha256(f.read_bytes()).hexdigest()
+           for f in sorted(pkg.glob("*.py"))}
+    out = pkg / MANIFEST
+    out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return out
+
+
+def integrity(install_dir: Path) -> list | None:
+    """Installed modules that are not what was installed: changed since, gone,
+    or added. None when the install has no manifest. Unlike --drift, needs no
+    source to compare with: a host with only the install can check it, and a
+    file edited in place by hand or by an agent shows up (downstream ask #19)."""
+    import hashlib
+    import json
+    pkg = install_dir / "ateam" if (install_dir / "ateam").is_dir() else install_dir
+    try:
+        want = json.loads((pkg / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    have = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in pkg.glob("*.py")}
+    out = [f"{n} (changed)" for n in sorted(want) if n in have and have[n] != want[n]]
+    out += [f"{n} (gone)" for n in sorted(want) if n not in have]
+    out += [f"{n} (added)" for n in sorted(have) if n not in want]
+    return out
+
+
 def default_install_dir() -> Path:
     """The same default plugin/install.sh writes to."""
     import os
@@ -229,7 +264,24 @@ def main(argv=None) -> int:
                    help="module names an install needs, one per line")
     g.add_argument("--verify", metavar="DIR", help="fail if that install is incomplete")
     g.add_argument("--drift", metavar="DIR", help="list installed files that differ")
+    g.add_argument("--write-manifest", metavar="DIR", help="record the install's hashes")
+    g.add_argument("--integrity", metavar="DIR", help="check the install against its manifest")
     a = ap.parse_args(argv)
+
+    if a.write_manifest:
+        print(f"manifest: {write_manifest(Path(a.write_manifest))}")
+        return 0
+    if a.integrity:
+        bad = integrity(Path(a.integrity))
+        if bad is None:
+            print(f"no manifest at {a.integrity}: reinstall to record one", file=sys.stderr)
+            return 2
+        if bad:
+            print(f"{len(bad)} file(s) are not what was installed: {', '.join(bad)}",
+                  file=sys.stderr)
+            return 1
+        print(f"install at {a.integrity} is what was installed")
+        return 0
 
     if a.list:
         print("\n".join(module_list()))
