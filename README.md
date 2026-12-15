@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.51.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.52.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.51.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.52.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -2215,7 +2215,8 @@ catch up, with direct messages to them, posts that mention them, and replies
 in threads they started. `actions.post` and `actions.dm` with `author` set
 to a person's name write as that person, so the message is from `claude`,
 not `user`. It is not taken for your word by the review gate, the operator
-predictions, or Waiting on you.
+predictions, or Waiting on you. The app's Admin page adds, edits and
+removes them, and gives each a link of their own ([the app](docs/app.md)).
 
 **Talking about you is not talking to you.** A handle in backticks, or on a
 line quoted with `>`, mentions nobody: a quoted draft or a pasted log names
@@ -2777,7 +2778,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.51.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.52.0"
 python -m ateam.supervisor --version
 ```
 

@@ -665,6 +665,55 @@ def set_operator(team_dir, name: str, handles=()) -> dict:
     return roster_lib.operator(doc)
 
 
+def set_person(team_dir, name: str, handles=None, about=None) -> dict:
+    """Add someone to the roster's `people`, or change their handles or
+    what agents are told about them; None leaves a field as it is."""
+    _guard()
+    from . import roster as roster_lib
+    name = str(name or "").strip().lstrip("@")
+    if not name:
+        raise OperatorError("a person needs a name")
+    path = _roster_path(team_dir)
+    doc = roster_lib.load(path)
+    rows = [p if isinstance(p, dict) else {"name": p} for p in doc.get("people") or []]
+    row = next((p for p in rows if str(p.get("name", "")).lower() == name.lower()), None)
+    if row is None:
+        row = {"name": name}
+        rows.append(row)
+    if handles is not None:
+        items = handles.split(",") if isinstance(handles, str) else list(handles)
+        row["handles"] = [h for h in (str(x).strip().lstrip("@") for x in items) if h]
+    if about is not None:
+        row["about"] = " ".join(str(about).split())
+    doc["people"] = rows
+    try:
+        roster_lib.normalize(doc, source=str(path))
+    except roster_lib.RosterError as e:
+        raise OperatorError(str(e)) from None
+    roster_lib.save(path, doc)
+    return next(p for p in roster_lib.people(doc) if p["name"].lower() == name.lower())
+
+
+def remove_person(team_dir, name: str) -> dict:
+    """Take someone off the roster's `people`. Their mailbox and what they
+    wrote stay; what they post afterwards is the operator's."""
+    _guard()
+    from . import roster as roster_lib
+    path = _roster_path(team_dir)
+    doc = roster_lib.load(path)
+    rows = doc.get("people") or []
+    gone = str(name or "").strip().lstrip("@").lower()
+    keep = [p for p in rows if str(p.get("name") if isinstance(p, dict) else p).lower() != gone]
+    if len(keep) == len(rows):
+        raise OperatorError(f"nobody called {name!r} on the roster")
+    if keep:
+        doc["people"] = keep
+    else:
+        doc.pop("people", None)
+    roster_lib.save(path, doc)
+    return {"removed": name}
+
+
 def remove_agent(team_dir, name: str) -> dict:
     """Take an agent off the roster and out of every channel. Its memories
     and history stay on disk; a running supervisor cancels its turn."""

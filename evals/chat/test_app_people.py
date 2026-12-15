@@ -78,6 +78,7 @@ def test_the_operator_is_not_left_as_the_last_person_on_the_thread(server, alice
     ("GET", "/api/norm_candidates?team=demo", None),
     ("POST", "/api/update", {"team": "demo"}), ("POST", "/api/agent", {"team": "demo"}),
     ("POST", "/api/norms", {"team": "demo", "text": "x"}),
+    ("POST", "/api/person", {"team": "demo", "action": "link", "name": "alice"}),
     ("POST", "/api/memory", {"team": "demo"}),
     ("POST", "/api/supervisor", {"team": "demo", "action": "stop"}),
     ("POST", "/api/model", {"team": "demo"}), ("POST", "/api/channel", {"team": "demo"}),
@@ -142,6 +143,34 @@ def test_a_link_logs_them_in_and_the_cookie_works(server, alice):
 
 def test_a_token_that_is_not_ascii_is_refused_not_an_error(server):
     assert call(server[1], "GET", "/api/teams", token="café".encode().decode("latin-1"))[0] == 401
+
+
+def test_the_operator_keeps_the_roster_people_and_their_links_in_admin(server):
+    app, port, td, _ = server
+    op = app.token
+
+    def person(**body):
+        return call(port, "POST", "/api/person?team=demo", {"team": "demo", **body}, op)
+
+    assert person(action="set", name="Claude", about="Matt's colleague")[0] == 200
+    assert person(action="set", name="Claude", handles="duet, @cc")[1]["handles"] == ["duet", "cc", "Claude"]
+    admin = call(port, "GET", "/api/admin?team=demo", token=op)[1]
+    (claude,) = admin["people"]
+    assert claude["about"] == "Matt's colleague" and claude["link"] is False
+
+    first = person(action="link", name="Claude")[1]["token"]
+    second = person(action="link", name="Claude")[1]["token"]
+    assert people.who(first) is None and people.who(second) == "Claude", "a new link ends the old"
+    assert call(port, "GET", "/api/admin?team=demo", token=op)[1]["people"][0]["link"] is True
+    call(port, "POST", "/api/post?team=demo", {"to": "coder", "content": "hi"}, second)
+    row = [json.loads(x) for x in (td / "bus.jsonl").read_text().splitlines()][-1]
+    assert row["from"] == "claude", "a link named for a roster person writes as them"
+
+    assert person(action="set", name="coder")[0] == 400, "a name is one thing"
+    assert person(action="remove", name="claude")[0] == 200
+    admin = call(port, "GET", "/api/admin?team=demo", token=op)[1]
+    assert admin["people"] == [] and admin["links"] == ["Claude"]
+    assert person(action="unlink", name="Claude")[0] == 200 and people.names() == []
 
 
 def test_the_command_line(capsys):

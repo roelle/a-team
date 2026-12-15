@@ -46,6 +46,22 @@
       <button class="btn">Save</button>
     </form>
     <div id="me-note" class="sub"></div>
+    <h3>People</h3>
+    <p class="sub">Others the team may write to who are neither agents nor you: a colleague, another
+      person's assistant. Each has a mailbox, and what they write is theirs, not yours. A link lets
+      them use chat and the board as themselves; it is one link per person for every team in this app.</p>
+    <table class="grid">
+      <thead><tr><th>Name</th><th title="Other names agents may @ them by, comma-separated">Handles</th>
+        <th title="What agents are told about them">About</th><th>Link</th><th></th></tr></thead>
+      <tbody id="people"></tbody>
+    </table>
+    <form id="add-person" class="row-form">
+      <input name="name" placeholder="name, e.g. Claude" required>
+      <input name="about" placeholder="about: who they are, for the agents" class="wide">
+      <button class="btn">Add</button>
+    </form>
+    <div id="link-out" class="sub hidden"><input type="text" readonly class="wide" id="link-url">
+      <span id="link-note"></span></div>
     <input type="file" id="pic-file" accept="image/*" class="hidden">
     <h3>Add an agent</h3>
     <form id="add-agent" class="row-form">

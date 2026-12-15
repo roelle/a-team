@@ -533,6 +533,7 @@ class App:
     def admin(self, team: str) -> dict:
         t = self.team(team)
         roster, rec = t.roster(), Record(t.dir)
+        links = {n.lower() for n in people.names()}
         return {"agents": [{k: a.get(k) for k in ("name", *actions.AGENT_FIELDS) if k in a}
                            for a in roster.get("agents", [])],
                 "fields": list(actions.AGENT_FIELDS),
@@ -540,13 +541,39 @@ class App:
                 "avatars": actions.avatars(t.dir),
                 "norms": actions.norms(t.dir),
                 "quiet_mail": rec.quiet_mail() if hasattr(rec, "quiet_mail") else None,
-                "operator": roster_lib.operator(roster), "operator_author": self.owner}
+                "operator": roster_lib.operator(roster), "operator_author": self.owner,
+                "people": [{**p, "link": p["name"].lower() in links}
+                           for p in roster_lib.people(roster)],
+                "links": sorted(n for n in people.names()
+                                if n.lower() not in roster_lib.aliases(roster))}
 
     def operator(self, team: str, body: dict) -> dict:
         """Who the team works for: the name shown on what you post, and
         the handles agents may @ you by."""
         return actions.set_operator(self.team(team).dir, body.get("name") or "",
                                     body.get("handles") or [])
+
+    def person_admin(self, team: str, body: dict) -> dict:
+        """The roster's people, and their a-chat links. A link is the
+        app's, not the team's: one person, one link, on every team here.
+        A new link ends the old one, and the token is shown only now."""
+        t, action, name = self.team(team), body.get("action"), body.get("name") or ""
+        if action == "set":
+            return actions.set_person(t.dir, name, handles=body.get("handles"),
+                                      about=body.get("about"))
+        if action == "remove":
+            return actions.remove_person(t.dir, name)
+        if action == "link":
+            people.remove(name)
+            try:
+                return {"name": name, "token": people.add(name), "warning": people.WARNING}
+            except people.PeopleError as e:
+                raise actions.OperatorError(str(e)) from None
+        if action == "unlink":
+            if not people.remove(name):
+                raise actions.OperatorError(f"{name} has no link")
+            return {"unlinked": name}
+        raise actions.OperatorError("action is set, remove, link or unlink")
 
     def agent(self, team: str, body: dict) -> dict:
         t = self.team(team)
@@ -919,6 +946,7 @@ class Handler(BaseHTTPRequestHandler):
                      "/api/avatar": self.app.avatar, "/api/bookmarks": self.app.bookmarks,
                      "/api/clear_waiting": self.app.clear_waiting,
                      "/api/message": self.app.message, "/api/operator": self.app.operator,
+                     "/api/person": self.app.person_admin,
                      "/api/feedback": self.app.feedback}
             if path == "/api/new_team":
                 return self._json(self.app.new_team(body))

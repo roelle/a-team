@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.36.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.52.0"
 a-team
 ```
 
@@ -443,6 +443,17 @@ a-team people add alice --url http://your-host:8765
 
 It is printed once, and only a hash is kept. `a-team people list` shows who is
 here, and `a-team people remove alice` ends a link at once.
+
+Or do it on the Admin page, under **People** on the Agents tab. It lists the
+team's roster `people` (others the agents may write to: a colleague, someone
+else's assistant), and you can add one, change their handles and what agents
+are told about them, or take them off. Each row can make, replace or end that
+person's link; the page shows a new link once, built from the address you
+reached it at. A link named for someone on the roster writes as them, from
+their own mailbox, so it is not taken for your word. A link is the app's, not
+one team's, so ending it ends it on every team; the page also lists links
+whose names are not on this team's roster, whose posts here reach agents as
+yours, under their name.
 
 What they post carries their name, and agents see it and answer them by name.
 They can use chat, the board and the wiki. They cannot use Admin, start or stop

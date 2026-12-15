@@ -7,6 +7,18 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.52.0] - 2026-12-15
+
+### Added
+- **People on the Admin page.** The roster's `people` (others the team may
+  write to, such as a colleague or another person's assistant) were edited
+  only in `roster.json`, and their app links only with `a-team people`. The
+  Agents tab now has a People section: add someone, change their handles and
+  what agents are told about them, take them off, and make, replace or end
+  their link, shown once. `actions.set_person` and `actions.remove_person`
+  do it for any client, through the same roster checks; `/api/person` is
+  the operator's only.
+
 ## [4.51.0] - 2026-12-15
 
 ### Added
@@ -2551,7 +2563,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.51.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.52.0...HEAD
+[4.52.0]: https://github.com/roelle/a-team/compare/v4.51.0...v4.52.0
 [4.51.0]: https://github.com/roelle/a-team/compare/v4.50.0...v4.51.0
 [4.50.0]: https://github.com/roelle/a-team/compare/v4.49.0...v4.50.0
 [4.49.0]: https://github.com/roelle/a-team/compare/v4.48.0...v4.49.0

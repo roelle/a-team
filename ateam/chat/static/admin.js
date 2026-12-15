@@ -110,8 +110,60 @@ $("#me-form").onsubmit = async (e) => {
   } catch (err) { toast(err.message, true); }
 };
 
+// The roster's people, and the a-chat links (the app's, not the team's).
+function renderPeople() {
+  const rows = (S.admin.people || []).map((p) => `<tr data-name="${esc(p.name)}">
+    <td class="name">${esc(p.name)}</td>
+    <td data-label="Handles"><input type="text" data-f="handles" value="${esc(p.handles.filter((h) => h.toLowerCase() !== p.name.toLowerCase()).join(", "))}" placeholder="none"></td>
+    <td data-label="About"><input type="text" data-f="about" value="${esc(p.about)}" placeholder="nothing yet"></td>
+    <td data-label="Link">${p.link ? "yes" : "none"}</td>
+    <td class="row-actions"><button class="btn small hidden" data-act="save">Save</button>
+      <button class="btn small ghost" data-act="link">${p.link ? "New link" : "Make link"}</button>
+      ${p.link ? `<button class="btn small ghost" data-act="unlink">End link</button>` : ""}
+      <button class="btn small ghost" data-act="remove">Remove</button></td></tr>`);
+  const loose = (S.admin.links || []).map((n) => `<tr data-name="${esc(n)}">
+    <td class="name">${esc(n)}</td><td colspan="2" class="sub">has a link but is not on this team.s roster: what they post here reaches agents as yours, under their name</td>
+    <td>yes</td><td class="row-actions"><button class="btn small ghost" data-act="unlink">End link</button></td></tr>`);
+  $("#people").innerHTML = rows.concat(loose).join("") || `<tr><td colspan="5" class="sub">Nobody yet.</td></tr>`;
+}
+function showLink(r) {
+  $("#link-url").value = `${location.origin}/?token=${r.token}`;
+  $("#link-note").textContent = `${r.name}'s link, shown once. ${r.warning}`;
+  $("#link-out").classList.remove("hidden"); $("#link-url").select();
+}
+$("#people").addEventListener("input", (e) => {
+  const tr = e.target.closest("tr"); tr.classList.add("dirty"); tr.querySelector("[data-act=save]")?.classList.remove("hidden");
+});
+$("#people").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button"); if (!btn) return;
+  const tr = btn.closest("tr"); const name = tr.dataset.name; const act = btn.dataset.act;
+  try {
+    if (act === "save") {
+      await api("/api/person", { action: "set", name, handles: $("[data-f=handles]", tr).value, about: $("[data-f=about]", tr).value });
+      toast(`${name} saved`);
+    } else if (act === "link") {
+      if (btn.textContent === "New link" && !confirm(`Make a new link for ${name}? Their old one stops working.`)) return;
+      showLink(await api("/api/person", { action: "link", name }));
+    } else if (act === "unlink") {
+      if (!confirm(`End ${name}'s link? It stops working at once, on every team.`)) return;
+      await api("/api/person", { action: "unlink", name }); toast(`${name}'s link ended`);
+    } else if (act === "remove") {
+      if (!confirm(`Take ${name} off this team? Their mailbox and what they wrote stay. A link they have keeps working, and what they post here then reaches agents as yours; end it too if they should not post.`)) return;
+      await api("/api/person", { action: "remove", name }); toast(`${name} removed`);
+    }
+    await openTeam();
+  } catch (err) { toast(err.message, true); }
+});
+$("#add-person").onsubmit = async (e) => {
+  e.preventDefault(); const fd = new FormData(e.target);
+  try {
+    const p = await api("/api/person", { action: "set", name: fd.get("name"), about: fd.get("about") });
+    toast(`${p.name} added`); e.target.reset(); await openTeam();
+  } catch (err) { toast(err.message, true); }
+};
+
 function renderAgents() {
-  renderQuiet(); renderMe();
+  renderQuiet(); renderMe(); renderPeople();
   $("#me-pic").innerHTML = picHTML("user");
   $("#agents").innerHTML = S.admin.agents.map((a) => `<tr data-name="${esc(a.name)}">
     <td data-label="Picture">${picHTML(a.name)}</td>
