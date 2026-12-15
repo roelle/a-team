@@ -24,6 +24,7 @@ import re
 import secrets
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -764,6 +765,12 @@ class Handler(BaseHTTPRequestHandler):
         if host in ("127.0.0.1", "localhost", "::1") or host == self.app.host.lower() \
                 or host in self.app.allow_hosts:
             return True
+        # A leading dot allows every name under it (".tailnet.ts.net"). That
+        # is wider than one name: anyone who can make a name under that
+        # suffix resolve here can use the token in a page of theirs.
+        if any(h.startswith(".") and (host.endswith(h) or host == h[1:])
+               for h in self.app.allow_hosts):
+            return True
         if is_loopback(self.app.host):
             return False
         try:
@@ -998,8 +1005,8 @@ def token_path() -> Path:
     return people.path().with_name("token")
 
 
-def write_token(token: str) -> Path:
-    p = token_path()
+def write_token(token: str, path: Path | None = None) -> Path:
+    p = Path(path) if path else token_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1024,10 +1031,119 @@ def serve(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPS
     return httpd
 
 
+def _probe(host: str, port: int, token: str, timeout: float = 3) -> int | None:
+    """The status an a-team server at host:port gives this token (200: it
+    is ours), or None when nothing answers."""
+    import http.client
+    try:
+        c = http.client.HTTPConnection(host, port, timeout=timeout)
+        c.request("GET", "/api/teams", headers={"Host": f"127.0.0.1:{port}", "X-Token": token})
+        r = c.getresponse()
+        r.read()
+        return r.status
+    except OSError:
+        return None
+
+
+def _write_private(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    return path
+
+
+def ensure(argv: list[str]) -> int:
+    """`a-team ensure`: the app running, once, whoever asks.
+
+    Downstream started the server from scripts, and each start minted a new
+    token, so a second start left two servers and a stale link (about 290
+    lines of their adapter). This reuses the token in --token-file (made,
+    mode 0600, if missing; replaced with --rotate-token), asks host:port with
+    it, and starts a detached server only if nothing answers. Two calls start
+    one server with one token. The URL, token and all, goes to --url-file
+    (0600), and is printed with the token left out. --public-url-command
+    prints the base URL a browser should use (a tailnet name, say). Anything
+    else is passed to the server: --teams-root, --allow-host, --author ...
+    Starting the supervisor is not its job: that is --start-teams, systemd,
+    or the roster's supervisor.launch.
+    """
+    import secrets
+    ap = argparse.ArgumentParser(prog="a-team ensure", description=ensure.__doc__.split("\n\n")[0])
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--token-file", default=None, help=f"default {token_path()}")
+    ap.add_argument("--url-file", default=None, help="default beside the token file, named url")
+    ap.add_argument("--rotate-token", action="store_true",
+                    help="a new token; a server running on the old one is left alone, "
+                         "so stop it first")
+    ap.add_argument("--public-url-command", default=None,
+                    help="a shell command printing the base URL to give out")
+    ap.add_argument("--wait", type=float, default=30, help="seconds to wait for a start")
+    a, rest = ap.parse_known_args(argv)
+    token_file = Path(a.token_file).expanduser() if a.token_file else token_path()
+    url_file = Path(a.url_file).expanduser() if a.url_file else token_file.with_name("url")
+    token = ""
+    if not a.rotate_token:
+        try:
+            token = token_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            token = ""
+    if not token:
+        token = secrets.token_urlsafe(24)
+        write_token(token, token_file)
+    probe_host = "127.0.0.1" if a.host in ("0.0.0.0", "::", "") else a.host
+    status = _probe(probe_host, a.port, token)
+    if status not in (None, 200):
+        sys.exit(f"a-team ensure: something on {probe_host}:{a.port} answered {status} to the "
+                 f"token in {token_file}; it is another server or one started with another "
+                 f"token. Stop it, or point --token-file at its token.")
+    how = "already running"
+    if status is None:
+        log = token_file.with_name("app.log")
+        env = {**os.environ, "ATEAM_TOKEN": token}
+        env.pop("ATEAM_AGENT", None)
+        with open(log, "ab") as out:
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "ateam.chat", *rest, "--host", a.host,
+                 "--port", str(a.port), "--no-open"],
+                env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                start_new_session=True)
+        deadline = time.monotonic() + a.wait
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                sys.exit(f"a-team ensure: the server exited ({proc.returncode}); see {log}")
+            if _probe(probe_host, a.port, token, timeout=1) == 200:
+                break
+            time.sleep(0.3)
+        else:
+            sys.exit(f"a-team ensure: the server did not answer within {a.wait:g}s; see {log}")
+        _write_private(token_file.with_name("app.pid"), f"{proc.pid}\n")
+        how = f"started (pid {proc.pid}, log {log})"
+    base = f"http://{'[' + probe_host + ']' if ':' in probe_host else probe_host}:{a.port}/"
+    if a.public_url_command:
+        r = subprocess.run(a.public_url_command, shell=True, capture_output=True, text=True,
+                           timeout=30)
+        public = (r.stdout or "").strip().splitlines()[:1]
+        if r.returncode != 0 or not public:
+            sys.exit(f"a-team ensure: --public-url-command printed no URL "
+                     f"(exit {r.returncode}): {(r.stderr or '').strip()[:200]}")
+        base = public[0].rstrip("/") + "/"
+    _write_private(url_file, f"{base}?token={token}\n")
+    print(f"a-team: {how}; open {base} with ?token= the contents of {token_file} "
+          f"(the whole URL is in {url_file})", flush=True)
+    return 0
+
+
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["people"]:
         return people.main(args[1:])
+    if args[:1] == ["ensure"]:
+        return ensure(args[1:])
     ap = argparse.ArgumentParser(prog="a-team", description=__doc__.split("\n\n")[0])
     from . import __version__
     ap.add_argument("--version", action="version",

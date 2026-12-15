@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.40.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.41.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.40.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.41.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -47,6 +47,26 @@ To reach it from other devices, keep the app on `127.0.0.1` and put an HTTPS pro
 ```bash
 a-team --allow-host box.tailnet.ts.net
 tailscale serve --bg 8765
+```
+
+A leading dot allows every name under it: `--allow-host .tailnet.ts.net`. That
+is wider than one name: anyone who can make a name under that suffix resolve
+to this machine can use your token from a page of theirs. Name the host when
+you can.
+
+From a script, `a-team ensure` starts the app once however often it is run.
+It keeps the token in a file (`--token-file`, mode 0600; `--rotate-token`
+for a new one), asks the port whether an a-team server with that token is
+already there, and starts a detached one only if not. Two calls give one
+server and one token. The whole URL goes to `--url-file` (0600), and the
+printed line leaves the token out. `--public-url-command` prints the base
+URL to give out, a tailnet name for example. Other options pass to the
+server. Starting the teams' supervisors stays with `--start-teams`,
+systemd, or the roster's `supervisor.launch`.
+
+```bash
+a-team ensure --allow-host box.tailnet.ts.net --start-teams \
+  --public-url-command 'echo https://box.tailnet.ts.net'
 ```
 
 ## How to train your team (read this before installing)
@@ -2579,7 +2599,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.40.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.41.0"
 python -m ateam.supervisor --version
 ```
 

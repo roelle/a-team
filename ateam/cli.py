@@ -1,6 +1,7 @@
 """The one command.
 
     a-team                  the app: chat, board, wiki and admin
+    a-team ensure ...       the app running once, however often it is asked
     a-team people ...       who else has a link
     a-team cli ...          run a team from a shell: --say, --daemon, --status...
     a-team lifecycle ...    export, import and retire teams

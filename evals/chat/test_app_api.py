@@ -83,6 +83,16 @@ def test_a_name_a_proxy_passes_on_is_answered_when_allowed(server):
     assert call(port, "GET", "/api/teams", token=app.token, host="evil.example")[0] == 403
 
 
+def test_a_leading_dot_allows_every_name_under_it(server):
+    """Downstream ask #20's trusted host suffix, as a form of --allow-host."""
+    app, port, *_ = server
+    app.allow_hosts = {".tail1234.ts.net"}
+    for name in ("snorlax.tail1234.ts.net", "tail1234.ts.net"):
+        assert call(port, "GET", "/api/teams", token=app.token, host=name)[0] == 200, name
+    for name in ("eviltail1234.ts.net", "tail1234.ts.net.evil.example"):
+        assert call(port, "GET", "/api/teams", token=app.token, host=name)[0] == 403, name
+
+
 def test_a_change_must_be_json(server):
     app, port, *_ = server
     status, _ = call(port, "POST", "/api/post", {"team": "demo", "channel": "general",

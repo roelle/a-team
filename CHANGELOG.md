@@ -7,6 +7,27 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.41.0] - 2026-12-15
+
+### Added
+- **`a-team ensure`: the app running once, however often it is asked**
+  (downstream ask #20). It reuses the token in `--token-file` (by default
+  beside `people.json`, made with mode 0600 if missing; `--rotate-token`
+  makes a new one). It asks the port whether an a-team server with that
+  token answers, and starts a detached one, with output in `app.log` and
+  its pid in `app.pid`, only if nothing does. Two calls start one server
+  with one token. Something on the port answering to another token is
+  reported and left alone. The URL with its token goes to `--url-file`
+  (0600), and the printed line leaves the token out. `--public-url-command`
+  prints the base URL to give out, for a proxy's name. Other options pass
+  to the server. No sidecars: starting supervisors is `--start-teams`,
+  systemd, or the roster's `supervisor.launch`.
+- **`--allow-host` with a leading dot allows every name under it**
+  (`.tail1234.ts.net`), downstream's trusted host suffix. The README says
+  what that opens that one name does not: anyone who can make a name under
+  the suffix resolve to the machine can use the token from a page of
+  theirs.
+
 ## [4.40.0] - 2026-12-15
 
 Both changes are theseus's, reviewed by its qa; Claude merged and reviewed
@@ -2272,7 +2293,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.40.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.41.0...HEAD
+[4.41.0]: https://github.com/roelle/a-team/compare/v4.40.0...v4.41.0
 [4.40.0]: https://github.com/roelle/a-team/compare/v4.39.0...v4.40.0
 [4.39.0]: https://github.com/roelle/a-team/compare/v4.38.0...v4.39.0
 [4.38.0]: https://github.com/roelle/a-team/compare/v4.37.0...v4.38.0
