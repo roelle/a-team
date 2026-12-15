@@ -7,6 +7,31 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.50.0] - 2026-12-15
+
+theseus's, reviewed by its qa (which found a cross-team memory leak and a
+swallowed roster error, both fixed) and run on the full suite by its syseng;
+Claude merged commit 57ae566 unchanged. This completes downstream's
+requests 15-32.
+
+### Added
+- **Fork a team** (downstream ask #30, `ateam/lifecycle.py`).
+  `fork_team(new_team_dir, from_team_dir=None, overwrite=False)`, and
+  `python -m ateam.lifecycle fork <new_team_dir>` (`./run fork <dir>`),
+  create a new team from an existing one: the roster, the norms (NORMS.md)
+  and every agent's memories are copied; conversations
+  (`conversations.json`, `conversations_retired.jsonl`), the inbox and bus
+  (`inbox/`, `bus.jsonl`), and logs and runtime state (observer, event and
+  usage logs, inflight markers, the `.stop` sentinel) are not. A fork starts
+  with the parent's identity and none of its history.
+
+  The selection is a positive allowlist, so a file this module does not know
+  the meaning of is not carried into the new team. The bundle is the same
+  shape as `export_team`'s, so `import_team` reads it with no second reader,
+  and the manifest records `forked_from`. `evals/test_fork_team.py` proves
+  the acceptance case end to end (memories kept byte-for-byte, no
+  conversation anywhere in the fork).
+
 ## [4.49.0] - 2026-12-15
 
 All three are theseus's, each reviewed by its qa and run on the full suite
@@ -2508,7 +2533,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.49.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.50.0...HEAD
+[4.50.0]: https://github.com/roelle/a-team/compare/v4.49.0...v4.50.0
 [4.49.0]: https://github.com/roelle/a-team/compare/v4.48.0...v4.49.0
 [4.48.0]: https://github.com/roelle/a-team/compare/v4.47.0...v4.48.0
 [4.47.0]: https://github.com/roelle/a-team/compare/v4.46.0...v4.47.0
