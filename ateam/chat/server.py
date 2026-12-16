@@ -55,7 +55,7 @@ class Forbidden(Exception):
 #: All someone other than the operator can reach, so a new endpoint starts closed.
 PERSON_GET = {"/api/teams", "/api/state", "/api/messages", "/api/artifact", "/api/tasks",
               "/api/task", "/api/search", "/api/models", "/api/activity", "/api/wiki",
-              "/api/events", "/api/file", "/api/avatar"}
+              "/api/events", "/api/file", "/api/avatar", "/api/mail"}
 PERSON_POST = {"/api/post", "/api/task", "/api/attach", "/api/bookmarks", "/api/message"}
 
 
@@ -555,6 +555,32 @@ class App:
         return actions.set_operator(self.team(team).dir, body.get("name") or "",
                                     body.get("handles") or [])
 
+    MAIL_LIMIT = 500
+
+    def mail(self, team: str, since: str | None = None, limit=None) -> dict:
+        """What reached whoever asks (Record.mail): to someone on a link of
+        their own, what reached them as the roster person of that name; to
+        the operator, what reached the user. Oldest first, after `since` (a
+        message id), at most `limit`; `cursor` is the id to ask from next."""
+        t = self.team(team)
+        rec = Record(t.dir)
+        who = "user"
+        if self.person:
+            doc = rec.roster()
+            who = roster_lib.aliases(doc).get(self.person.lower())
+            if who not in roster_lib.person_ids(doc):
+                raise actions.OperatorError(f"{self.person} is not on {team}'s roster "
+                                            f"people, so nothing is addressed to them")
+        try:
+            limit = max(1, min(int(limit or self.MAIL_LIMIT), self.MAIL_LIMIT))
+        except (TypeError, ValueError):
+            limit = self.MAIL_LIMIT
+        rows = [r for r in rec.mail(who, since=since) if r.get("id")]
+        more = len(rows) > limit
+        rows = rows[:limit]
+        return {"who": who, "messages": rows, "more": more,
+                "cursor": rows[-1]["id"] if rows else since}
+
     def person_admin(self, team: str, body: dict) -> dict:
         """The roster's people, and their a-chat links. A link is the
         app's, not the team's: one person, one link, on every team here.
@@ -908,6 +934,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not f:
                     return self._json({"error": "no picture"}, 404)
                 return self._raw(t.dir / actions.AVATARS / f)
+            if path == "/api/mail":
+                return self._json(self.app.mail(team, q.get("since") or None,
+                                                q.get("limit")))
             if path == "/api/admin":
                 return self._json(self.app.admin(team))
             if path == "/api/memories":

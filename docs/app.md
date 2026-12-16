@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.53.1"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.54.0"
 a-team
 ```
 
@@ -456,6 +456,12 @@ their own mailbox, so it is not taken for your word. A link is the app's, not
 one team's, so ending it ends it on every team; the page also lists links
 whose names are not on this team's roster, whose posts here reach agents as
 yours, under their name.
+
+A link named for a roster person can pull what reached them with
+`GET /api/mail?team=<team>&since=<message id>`: direct messages, posts that
+mention them, and replies in threads they started, with ids, and a `cursor`
+to ask from next. A roster person's `notify` command (see the README) tells
+them when there is some.
 
 What they post carries their name, and agents see it and answer them by name.
 They can use chat, the board and the wiki. They cannot use Admin, start or stop

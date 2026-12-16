@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.53.1"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.54.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.53.1"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.54.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -2218,6 +2218,25 @@ not `user`. It is not taken for your word by the review gate, the operator
 predictions, or Waiting on you. The app's Admin page adds, edits and
 removes them, and gives each a link of their own ([the app](docs/app.md)).
 
+Someone not watching the app can be told when mail lands for them. A
+person's `notify` command is run by the supervisor, with JSON on stdin as
+the alarm command is, at most once per `debounce_s` (default 60):
+
+```json
+{"people": [{"name": "Claude", "notify": {"command": ["/srv/poke-claude"], "debounce_s": 60}}]}
+```
+
+The payload is `{"kind": "person_mail", "person": "claude", "trigger":
+"dm" | "mention" | "reply", "msg_id", "count", "since", "team_dir", "ts"}`:
+why the newest message reached them, its id, how many have since `since`,
+the id it counted from. It is a nudge, not the mail, and mail from before
+the supervisor first saw the command is not announced. The command is read
+from the roster the supervisor accepted, so an agent cannot plant one. To
+read the mail, the app's `GET /api/mail?team=<team>&since=<id>&limit=<n>`
+gives someone on a link of their own what reached them as that roster
+person, oldest first with ids, at most 500; `cursor` is the id to ask from
+next and `more` says whether there is more.
+
 **Talking about you is not talking to you.** A handle in backticks, or on a
 line quoted with `>`, mentions nobody: a quoted draft or a pasted log names
 handles without calling anyone. A team whose agents often write *about* you
@@ -2778,7 +2797,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.53.1"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.54.0"
 python -m ateam.supervisor --version
 ```
 

@@ -2565,6 +2565,113 @@ class Supervisor:
             self._log(f"[supervisor] alarm sink {cmd[0]!r} exited "
                       f"{r.returncode}: {(r.stderr or '').strip()[:300]}")
 
+    # --- a person's mail ----------------------------------------------------
+    #
+    # Nothing wakes a person on the roster's `people`; they read their mail
+    # when they look. One who is not watching the app -- someone else's
+    # assistant, a colleague on their phone -- names a command that is run
+    # when mail lands for them, as the alarm command is (JSON on stdin,
+    # bounded), at most once per `debounce_s` (default 60):
+    #
+    #     "people": [{"name": "Claude", "notify": {"command": ["/srv/poke"],
+    #                                              "debounce_s": 60}}]
+    #
+    # The payload says who, why (`dm`, `mention` or `reply`, of the newest
+    # message), the newest message's id, how many arrived since the last
+    # run, and the id it counts from. It is a nudge, not delivery: the
+    # person reads the messages themselves (Record.mail, the app's
+    # /api/mail). Mail from before the supervisor first saw the command is
+    # not announced.
+
+    PEOPLE_NOTIFY_FILE = "people_notify.json"
+    PEOPLE_NOTIFY_DEBOUNCE_S = 60.0
+
+    def _people_notify_commands(self) -> dict[str, dict]:
+        """{person id: {"command", "debounce_s"}} from the pinned roster, so
+        an agent's write to roster.json cannot name a command to run."""
+        raw = self._roster_pin
+        if raw is None:
+            return {}
+        try:
+            people = roster_lib.people(json.loads(raw))
+        except (ValueError, TypeError):
+            return {}
+        out = {}
+        for p in people:
+            n = p.get("notify")
+            cmd = n.get("command") if isinstance(n, dict) else None
+            if isinstance(cmd, list) and cmd and all(isinstance(x, str) for x in cmd):
+                try:
+                    wait = float(n.get("debounce_s", self.PEOPLE_NOTIFY_DEBOUNCE_S))
+                except (TypeError, ValueError):
+                    wait = self.PEOPLE_NOTIFY_DEBOUNCE_S
+                out[p["id"]] = {"command": cmd, "debounce_s": max(0.0, wait)}
+            elif n is not None:
+                self._log(f"[supervisor] {p['name']}'s notify.command must be a "
+                          f"non-empty list of strings; they are not notified")
+        return out
+
+    def _notify_people(self, now: float | None = None) -> None:
+        import subprocess
+        try:
+            wanted = self._people_notify_commands()
+            if not wanted:
+                return
+            from .record import Record
+            rec = Record(self.team_dir)
+            sig = rec.bus_signature()
+            if getattr(self, "_people_notify_seen", None) == sig and not any(
+                    p.get("pending") for p in getattr(self, "_people_notify", {}).values()):
+                return
+            self._people_notify_seen = sig
+            path = self.team_dir / self.PEOPLE_NOTIFY_FILE
+            if not hasattr(self, "_people_notify"):
+                try:
+                    self._people_notify = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    self._people_notify = {}
+            state, now = self._people_notify, time.time() if now is None else now
+            rows, changed = rec.bus(), False
+            last_id = next((r.get("id") for r in reversed(rows) if r.get("id")), None)
+            for pid, spec in wanted.items():
+                st = state.setdefault(pid, {})
+                if "cursor" not in st:              # first sight: nothing old is news
+                    st["cursor"], changed = last_id, True
+                    continue
+                mail = [r for r in rec.mail(pid, since=st["cursor"]) if r.get("id")] \
+                    if st["cursor"] else [r for r in rec.mail(pid) if r.get("id")]
+                st["pending"] = bool(mail)
+                if not mail or now - st.get("ts", 0) < spec["debounce_s"]:
+                    continue
+                newest = mail[-1]
+                why = ("dm" if newest.get("to") == pid else
+                       "mention" if pid in (newest.get("mentions") or ()) else "reply")
+                payload = {"kind": "person_mail", "person": pid, "trigger": why,
+                           "msg_id": newest["id"], "count": len(mail), "since": st["cursor"],
+                           "team_dir": str(self.team_dir),
+                           "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}
+                st.update(cursor=newest["id"], ts=now, pending=False)
+                changed = True
+                cmd = spec["command"]
+
+                def run(cmd=cmd, payload=payload):
+                    try:
+                        r = subprocess.run(cmd, input=json.dumps(payload), capture_output=True,
+                                           text=True, timeout=self.ALARM_COMMAND_TIMEOUT_S)
+                        if r.returncode != 0:
+                            self._log(f"[supervisor] {payload['person']}'s notify {cmd[0]!r} "
+                                      f"exited {r.returncode}: {(r.stderr or '').strip()[:300]}")
+                    except (OSError, subprocess.SubprocessError) as e:
+                        self._log(f"[supervisor] {payload['person']}'s notify {cmd[0]!r} "
+                                  f"failed: {type(e).__name__}: {e}")
+                threading.Thread(target=run, daemon=True, name=f"notify-{pid}").start()
+            if changed:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(state), encoding="utf-8")
+                os.replace(tmp, path)
+        except Exception as e:
+            self._log(f"[supervisor] people notify: {type(e).__name__}: {e}")
+
     def _escalate(self, agent: str, streak: int, reply: str) -> None:
         """One message, to whoever can act, after a run of failed wakes."""
         mgr = self._find_manager()
@@ -2693,6 +2800,7 @@ class Supervisor:
             self._apply_model_changes()
             self._model_allowance_alerts()
             self._channel_digests()
+            self._notify_people()
             self._sweep_due_tasks()
             reaped = self._reap()
             self._schedule_memory_reviews()

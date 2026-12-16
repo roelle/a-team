@@ -7,6 +7,24 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.54.0] - 2026-12-16
+
+### Added
+- **A person can be told when mail lands for them, and pull it** (downstream
+  #34). Nothing wakes a person on the roster's `people`, and someone not
+  watching the app had no way to hear of their mail or to fetch it.
+  - **`people[].notify`**: `{"command": [...], "debounce_s": 60}` is run by
+    the supervisor, as the alarm command is, when mail lands for that
+    person, at most once per `debounce_s`. Its stdin is `{"kind":
+    "person_mail", "person", "trigger": "dm" | "mention" | "reply",
+    "msg_id", "count", "since", "team_dir", "ts"}`. Mail from before the
+    supervisor first saw the command is not announced, and the command is
+    read from the roster the supervisor accepted.
+  - **`GET /api/mail?team=&since=&limit=`** in the app, for a person's own
+    link: what reached them as that roster person, oldest first with
+    message ids, at most 500, with `cursor` and `more`. The operator's link
+    gets what reached the user.
+
 ## [4.53.1] - 2026-12-16
 
 ### Fixed
@@ -2582,7 +2600,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.53.1...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.54.0...HEAD
+[4.54.0]: https://github.com/roelle/a-team/compare/v4.53.1...v4.54.0
 [4.53.1]: https://github.com/roelle/a-team/compare/v4.53.0...v4.53.1
 [4.53.0]: https://github.com/roelle/a-team/compare/v4.52.0...v4.53.0
 [4.52.0]: https://github.com/roelle/a-team/compare/v4.51.0...v4.52.0
