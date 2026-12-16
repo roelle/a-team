@@ -7,6 +7,16 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.54.1] - 2026-12-16
+
+### Fixed
+- **Marking unread keeps a mention red.** "Mark unread from here" on a
+  thread reply that mentions you, or on anything before it, left the
+  channel bold but without its @: the page did not look at what it had
+  made unread. Now a mention of you in what you mark unread shows the
+  channel's @ until you open that thread, or the channel when it was a
+  message of the channel's own, and it lasts through a reload.
+
 ## [4.54.0] - 2026-12-16
 
 ### Added
@@ -2600,7 +2610,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.54.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.54.1...HEAD
+[4.54.1]: https://github.com/roelle/a-team/compare/v4.54.0...v4.54.1
 [4.54.0]: https://github.com/roelle/a-team/compare/v4.53.1...v4.54.0
 [4.53.1]: https://github.com/roelle/a-team/compare/v4.53.0...v4.53.1
 [4.53.0]: https://github.com/roelle/a-team/compare/v4.52.0...v4.53.0

@@ -194,3 +194,68 @@ def test_back_and_forward_walk_the_views_threads_and_messages_opened():
 if __name__ == "__main__":
     import sys
     sys.exit(pytest.main([__file__, *sys.argv[1:]]))
+
+
+def run_mark_unread(script):
+    """markUnread and atMeIn from app.js, run in node with the page stubbed."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("needs node")
+    app = (ROOT / "ateam/chat/static/app.js").read_text()
+    at = app[app.index("const atMeIn = "):app.index("const isUnread = ")]
+    mark = app[app.index("function markUnread(m) {"):app.index("function markViewRead(k) {")]
+    view = app[app.index("function markViewRead(k) {"):]
+    view = view[:view.index("\n}\n") + 3]
+    prog = """
+const store = {};
+const S = { team: "demo", view: null, thread: null, threadMsgs: null, msgIndex: new Map(), messages: [],
+            seen: {}, tseen: {}, marked: {}, tat: {}, atMe: {}, latest: {}, threadLatest: {}, keepUnread: null };
+const forMe = (m) => !!m.atme;
+const viewOfMsg = (m) => ({ type: "channel", id: m.channel });
+const viewKey = (v) => `c:${v.id}`;
+const keyOf = (m) => m.channel;
+const tKey = (id) => `${S.team}|${id}`;
+const save = (k, v) => { store[k] = JSON.stringify(v); };
+const saveThreadsSeen = () => {}, renderMessages = () => {}, renderSidebar = () => {}, toast = () => {};
+const $ = () => ({ click() {} });
+""" + at + mark + view + script
+    out = subprocess.run(["node", "-e", prog], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+MSGS = """
+const root = { id: "r", channel: "ops", ts: "1" };
+const plain = { id: "a", channel: "ops", thread: "r", ts: "2" };
+const at = { id: "b", channel: "ops", thread: "r", ts: "3", atme: true };
+for (const m of [root, plain, at]) S.msgIndex.set(m.id, m);
+"""
+
+
+def test_marking_a_thread_unread_from_a_mention_shows_the_channel_mentioned():
+    got = run_mark_unread(MSGS + """
+markUnread(plain);
+const before = atMeIn("c:ops");
+S.tat = JSON.parse(store["agychat.tat"]);          // survives a reload
+const reloaded = atMeIn("c:ops");
+markViewRead("c:ops");
+process.stdout.write(JSON.stringify({ before, reloaded, after: atMeIn("c:ops"), other: atMeIn("c:x") }));
+""")
+    assert got == {"before": True, "reloaded": True, "after": False, "other": False}
+
+
+def test_marking_unread_after_the_mention_or_with_none_stays_bold_only():
+    got = run_mark_unread(MSGS + """
+const m2 = { id: "c", channel: "ops", thread: "r", ts: "4" };
+S.msgIndex.set("c", m2);
+markUnread(m2);
+const thread = atMeIn("c:ops");
+markUnread(root);                                   // the view, from its first message
+const view = S.marked["demo|c:ops"];
+S.msgIndex.set("d", { id: "d", channel: "ops", ts: "5", atme: true });
+markUnread(root);
+process.stdout.write(JSON.stringify({ thread, view, top: S.marked["demo|c:ops"] }));
+""")
+    assert got == {"thread": False, "view": True, "top": "at"}, \
+        "a thread's mention is the thread's; the view's own is the view's"

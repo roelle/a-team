@@ -14,6 +14,9 @@ const S = {
   drafts: load("agychat.drafts", {}),
   // Views you marked unread, by team|view, until you next open them.
   marked: load("agychat.marked", {}),
+  // Threads marked unread from a point after which you are mentioned, by
+  // team|root -> view: the view shows @ until you open the thread.
+  tat: load("agychat.tat", {}),
   // Every message this page has loaded, by id: for the menu, links, tasks.
   msgIndex: new Map(), fromMsg: {},
 };
@@ -511,11 +514,15 @@ function threadUnread(k) {
   const base = S.seen[`${S.team}|${k}`] || "";
   return Object.entries(S.threadLatest?.[k] || {}).some(([root, ts]) => ts > (S.tseen[tKey(root)] ?? base));
 }
+// Whether a view shows @: a mention of you since you looked, or one in what
+// you marked unread there (in the view, or in a thread of it).
+const atMeIn = (k) => !!S.atMe[k] || S.marked[`${S.team}|${k}`] === "at"
+  || Object.entries(S.tat).some(([t, v]) => v === k && t.startsWith(`${S.team}|`));
 const isUnread = (k) => (S.latest[k] || "") > (S.seen[`${S.team}|${k}`] || "") || threadUnread(k) || !!S.marked[`${S.team}|${k}`];
 function navItem(v, label, extra = "", opts) {
   const k = viewKey(v); const active = S.view && viewKey(S.view) === k;
   const unread = isUnread(k) && !active;
-  const mentioned = S.atMe[k] && !active;
+  const mentioned = atMeIn(k) && !active;
   const at = mentioned ? `<span class="at" title="${v.type === "dm" ? "a message to you" : "mentions you"}">@</span>` : "";
   return `<li class="${active ? "active" : ""} ${unread ? "unread" : ""} ${mentioned ? "mentioned" : ""} ${opts?.cls || ""}" data-view='${esc(JSON.stringify(v))}'>${label}${at}${extra}</li>`;
 }
@@ -602,7 +609,7 @@ function channelsHTML(open) {
     const rows = groups.get(g); const fold = !!folded[foldKey(g)];
     const here = (n) => S.view?.type === "channel" && S.view.id === n;
     const keys = rows.filter(([n]) => !here(n)).map(([n]) => `c:${n}`);
-    const unread = fold && keys.some(isUnread); const at = fold && keys.some((k) => S.atMe[k]);
+    const unread = fold && keys.some(isUnread); const at = fold && keys.some(atMeIn);
     return `<li class="group-head ${unread ? "unread" : ""}" data-group="${esc(g)}" title="${fold ? "Show" : "Fold"} ${esc(g)}; right-click to rename">`
       + `<span class="fold">${fold ? "▸" : "▾"}</span>${esc(g)}${at ? `<span class="at" title="mentions you">@</span>` : ""}<span class="count">${rows.length}</span></li>`
       + rows.filter(([n]) => !fold || here(n)).map((r) => item(r, "in-group")).join("");
@@ -1020,6 +1027,7 @@ async function drawThread(id) {
     S.threadNew = first ? { thread: id, id: first.id } : null;
   }
   const newAt = S.threadNew?.thread === id ? S.threadNew.id : null;
+  if (S.tat[tKey(id)]) { delete S.tat[tKey(id)]; save("agychat.tat", S.tat); renderSidebar(); }
   if (last && last !== S.tseen[tKey(id)]) {
     S.tseen[tKey(id)] = last; saveThreadsSeen();
     if (S.fresh[id]) renderMessages();
@@ -1690,17 +1698,21 @@ document.addEventListener("scroll", hideMenu, true);
 // until you next open it, even with the view open now.
 function markUnread(m) {
   const before = (list) => list.map((x) => x.ts).filter((ts) => ts < m.ts).sort().pop() || "0";
+  const atMeFrom = (list) => list.some((x) => x.ts >= m.ts && forMe(x));
   if (m.thread) {
-    S.tseen[tKey(m.thread)] = before(S.thread === m.thread && S.threadMsgs ? S.threadMsgs : [...S.msgIndex.values()].filter((x) => x.id === m.thread || x.thread === m.thread));
+    const msgs = S.thread === m.thread && S.threadMsgs ? S.threadMsgs : [...S.msgIndex.values()].filter((x) => x.id === m.thread || x.thread === m.thread);
+    S.tseen[tKey(m.thread)] = before(msgs);
     saveThreadsSeen();
+    if (atMeFrom(msgs)) { S.tat[tKey(m.thread)] = viewKey(viewOfMsg(m)); save("agychat.tat", S.tat); }
     if (S.thread === m.thread) $("#drawer-close").click();
     renderMessages(); renderSidebar();
     return toast("Thread marked unread from that reply");
   }
   const k = keyOf(m) && viewKey(viewOfMsg(m));
   const here = S.view && viewKey(S.view) === k;
-  S.seen[`${S.team}|${k}`] = before(here ? S.messages : [...S.msgIndex.values()].filter((x) => viewKey(viewOfMsg(x)) === k));
-  S.marked[`${S.team}|${k}`] = true;
+  const msgs = here ? S.messages : [...S.msgIndex.values()].filter((x) => viewKey(viewOfMsg(x)) === k);
+  S.seen[`${S.team}|${k}`] = before(msgs);
+  S.marked[`${S.team}|${k}`] = atMeFrom(msgs.filter((x) => !x.thread)) ? "at" : true;
   save("agychat.seen", S.seen); save("agychat.marked", S.marked);
   if (here) { S.keepUnread = k; S.base = S.seen[`${S.team}|${k}`]; renderMessages(); }
   renderSidebar();
@@ -1710,6 +1722,8 @@ function markViewRead(k) {
   if (S.latest[k]) S.seen[`${S.team}|${k}`] = S.latest[k];
   for (const [root, ts] of Object.entries(S.threadLatest[k] || {})) if (ts > (S.tseen[tKey(root)] || "")) S.tseen[tKey(root)] = ts;
   delete S.marked[`${S.team}|${k}`]; delete S.atMe[k];
+  for (const [t, v] of Object.entries(S.tat)) if (v === k && t.startsWith(`${S.team}|`)) delete S.tat[t];
+  save("agychat.tat", S.tat);
   if (S.keepUnread === k) S.keepUnread = null;
   save("agychat.seen", S.seen); save("agychat.marked", S.marked); saveThreadsSeen();
   renderSidebar();
