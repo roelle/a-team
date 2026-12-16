@@ -134,6 +134,31 @@ def test_the_record_ranks_memories_with_the_same_trigger(team):
     assert "'c'" in text and "'a'" not in text and "'b'" not in text
 
 
+def test_a_held_calls_retry_goes_through_and_the_rest_wait_their_turn(team):
+    """Downstream #35: with more matching memories than max_memories, the
+    retry of a held call was held again with the next five, up to 15 times
+    on one call."""
+    for i in range(12):
+        save(team, f"m{i:02d}", f"note {i}", "Bash(make*)")
+    call = {"command": "make all"}
+    assert triggers.hold(team, "coder", "Bash", call)
+    assert triggers.hold(team, "coder", "Bash", call) == "", "the retry goes through"
+    assert len(triggers.shown_memories(team, "coder")) == 5, "the dropped stay unseen"
+    assert triggers.hold(team, "coder", "Bash", {"command": "make test"}), "the next call shows more"
+    assert triggers.hold(team, "coder", "Bash", {"command": "make test"}) == ""
+    assert triggers.hold(team, "coder", "Bash", call), "a retry goes through once, not forever"
+    assert len(triggers.shown_memories(team, "coder")) == 12
+    assert triggers.hold(team, "coder", "Bash", call) == ""
+    assert triggers.hold(team, "coder", "Bash", call) == "", "nothing left to show"
+
+
+def test_a_note_after_a_call_lets_no_later_call_through(team):
+    save(team, "m", "note", "Bash(make*)")
+    assert triggers.after(team, "coder", "Bash", {"command": "make"})
+    save(team, "n", "another", "Bash(make*)")
+    assert triggers.hold(team, "coder", "Bash", {"command": "make"})
+
+
 def test_saving_one_more_bare_trigger_says_how_crowded_it_is(team):
     for i in range(5):
         save(team, f"m{i}", "x", "Bash")

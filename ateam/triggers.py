@@ -607,9 +607,24 @@ def shown_memories(team_dir, agent: str, now: float | None = None) -> set[str]:
         return set()
 
 
-def check(team_dir, agent: str, tool: str, args: dict, now: float | None = None) -> str:
+def _call_key(tool: str, args: dict) -> str:
+    tool, args = unwrap(tool, args or {})
+    return hashlib.sha1(json.dumps([tool_name(tool), args], sort_keys=True, default=str)
+                        .encode()).hexdigest()[:16]
+
+
+HELD_KEPT = 50
+
+
+def check(team_dir, agent: str, tool: str, args: dict, now: float | None = None,
+          holding: bool = False) -> str:
     """What `agent` should have in front of it before this call and may
     not: the text to show, now marked shown; "" when there is nothing.
+    With `holding`, the call is held when there is text, and the same call
+    made again goes through once, whatever is still due for it: memories
+    dropped past max_memories stay unseen, for the next call and for wake
+    recall, but do not hold the retry again (downstream #35: a call with 70
+    matching memories was held 14 times, five memories at a time).
     Never raises: a problem here means the call goes ahead."""
     try:
         if not agent or not team_dir:
@@ -634,6 +649,13 @@ def check(team_dir, agent: str, tool: str, args: dict, now: float | None = None)
             if ctx is not None:
                 state["context"] = ctx
             shown = state.setdefault("shown", {})
+            held = {k: t for k, t in (state.get("held") or {}).items()
+                    if now - t < cfg["rearm_hours"] * 3600}
+            call = _call_key(tool, args) if holding else ""
+            if call and held.pop(call, None) is not None:
+                state["held"] = held        # the retry of a held call: once
+                _save(path, state)
+                return ""
             due = [h for h in hits if not _still_shown(shown.get(h["key"]), cfg, now, ctx)]
             if not due:
                 return ""
@@ -643,6 +665,9 @@ def check(team_dir, agent: str, tool: str, args: dict, now: float | None = None)
             # recall (4.37.0; before, it was marked and lost until a rearm).
             for h in due:
                 shown[h["key"]] = {"ts": now, "context": ctx}
+            if call:
+                held[call] = now
+                state["held"] = dict(sorted(held.items(), key=lambda kv: kv[1])[-HELD_KEPT:])
             _save(path, state)
         _record(team_dir, agent, tool, args or {}, due, dropped)
         return render(due, tool_name(tool), cfg["max_chars"])
@@ -730,7 +755,7 @@ AFTER = ("[Your last {tool} call ran; it could not be held. This is what you hav
 
 def hold(team_dir, agent: str, tool: str, args: dict) -> str:
     """The refusal that holds this call, or "" to let it run."""
-    text = check(team_dir, agent, tool, args)
+    text = check(team_dir, agent, tool, args, holding=True)
     return HOLD.format(tool=tool_name(unwrap(tool, args)[0]), text=text) if text else ""
 
 
