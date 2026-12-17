@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.54.1"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.55.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.54.1"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.55.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -1192,6 +1192,21 @@ the agent still knows what was hard. Who has been asked is kept in
 
 Pinned memories come before either, on every wake, whether recall is on
 or not; see "Recall" below.
+
+**A team gone quiet with work in hand is reminded of it.** Only waking mail
+starts a turn, so an agent that ends its turn with "next: run the fit" in a
+status post, asks a teammate something in one, or has its conversation
+handed over at the size limit mid-task leaves the work with nobody. Once no
+turn has run and nothing waking has waited for ten minutes, the supervisor
+sends whoever spoke last on each open task (not done, failed, cancelled,
+iceboxed or blocked, last spoken of within a day) one `reminder`, quoting
+what they said and saying what to do: carry on, hand it on as work or a
+question, or mark the task done or blocked. A task whose last word was
+addressed to a person is left alone. It happens once per quiet stretch,
+and at most `max` times per task until a person speaks on it or its status
+changes. `"idle_nudge": {"after_min": 10, "max": 3}` in the roster sets
+both, and `"idle_nudge": false` turns it off. Counts are kept in
+`idle_nudges.json`; each reminder is an `idle_nudge` event.
 
 **A turn the operator starts in the host** -- typing into the agent's own
 pane on agy or another host whose hooks point at `python -m
@@ -2797,7 +2812,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.54.1"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.55.0"
 python -m ateam.supervisor --version
 ```
 

@@ -2672,6 +2672,136 @@ class Supervisor:
         except Exception as e:
             self._log(f"[supervisor] people notify: {type(e).__name__}: {e}")
 
+    # --- a team gone quiet mid-task ----------------------------------------
+
+    IDLE_NUDGE_FILE = "idle_nudges.json"
+    IDLE_NUDGE_AFTER_S = 600.0
+    IDLE_NUDGE_MAX = 3
+    IDLE_NUDGE_LOOKBACK_S = 24 * 3600.0
+
+    def _idle_nudge_config(self) -> dict | None:
+        """The roster's `idle_nudge`: {"after_min": 10, "max": 3}, or false."""
+        try:
+            doc = roster_lib.load(self.team_dir / "roster.json")
+        except Exception:
+            doc = {}
+        raw = doc.get("idle_nudge", {})
+        if raw is False or raw is None:
+            return None
+        raw = raw if isinstance(raw, dict) else {}
+        try:
+            after = float(raw.get("after_min", self.IDLE_NUDGE_AFTER_S / 60)) * 60
+            most = int(raw.get("max", self.IDLE_NUDGE_MAX))
+        except (TypeError, ValueError):
+            after, most = self.IDLE_NUDGE_AFTER_S, self.IDLE_NUDGE_MAX
+        if most <= 0:
+            return None
+        return {"after_s": max(60.0, after), "max": most, "doc": doc}
+
+    def _nudge_idle(self, now: float | None = None) -> None:
+        """Wake whoever spoke last on an open task once the team has gone quiet.
+
+        Only waking mail starts a turn. An agent that ends its turn with "next:
+        run the fit" in a status post, or asks a teammate something in one, or
+        has its conversation handed over at the size limit mid-task, leaves the
+        work with nobody: theseus sat 16 hours that way on a thesis task until
+        the operator asked what was going on. When no turn has run and nothing
+        waking has waited for `after_min`, each open task whose last word was
+        an agent's, within a day, gets that agent one reminder. A human's word
+        on the task, or its status changing, makes it eligible again; past
+        `max` reminders without one it waits for a person.
+        """
+        try:
+            now = time.time() if now is None else now
+            from .record import Record
+            rec = Record(self.team_dir)
+            sig = rec.bus_signature()
+            if self.inflight or self._preparing or self.draining is not None or self.stopped \
+                    or sig != getattr(self, "_idle_sig", None):
+                self._idle_sig, self._idle_since = sig, now
+                return
+            cfg = self._idle_nudge_config()
+            if not cfg or now - self._idle_since < cfg["after_s"] \
+                    or getattr(self, "_idle_checked", None) == sig:
+                return
+            if any(self._has_waking_mail(t) for t in self.transports.values()):
+                return                              # failing or backing off: not quiet
+            self._idle_checked = sig                # once per quiet stretch
+            state = tasks_lib.snapshot(self.team_dir)
+            quiet = tasks_lib.TERMINAL | tasks_lib.PAUSED | {"blocked"}
+            open_ = {tid: t for tid, t in state.items()
+                     if t.get("status") not in quiet and not t.get("archived")}
+            if not open_:
+                return
+            humans = {"user"} | roster_lib.person_ids(cfg["doc"])
+            rows = rec.bus()
+            last: dict[str, dict] = {}
+            for r in rows:
+                if r.get("task_id") in open_ and r.get("from") != "supervisor":
+                    last[r["task_id"]] = r
+            path = self.team_dir / self.IDLE_NUDGE_FILE
+            try:
+                counts = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                counts = {}
+            due: dict[str, list[tuple[str, dict]]] = {}
+            for tid, r in last.items():
+                who = r.get("from")
+                if who not in self.transports:
+                    continue                        # a person or the operator has it
+                try:
+                    at = time.mktime(time.strptime(r.get("ts", ""), "%Y-%m-%d %H:%M:%S"))
+                except (TypeError, ValueError):
+                    continue
+                if now - at > self.IDLE_NUDGE_LOOKBACK_S:
+                    continue
+                mentions = set(r.get("mentions") or ())
+                if r.get("to") in humans or (mentions and mentions <= humans):
+                    continue                        # the ball is with a person
+                spoke = [x.get("id") for x in rows if x.get("from") in humans and (
+                    x.get("task_id") == tid or (r.get("thread") and x.get("thread") == r.get("thread")))]
+                reset = [spoke[-1] if spoke else None, open_[tid].get("status")]
+                seen = counts.get(tid) or {}
+                n = seen.get("n", 0) if seen.get("reset") == reset else 0
+                if n >= cfg["max"]:
+                    continue
+                counts[tid] = {"n": n + 1, "reset": reset}
+                due.setdefault(who, []).append((tid, r))
+            if not due:
+                return
+            mins = int((now - self._idle_since) // 60)
+            bus = load_transport("supervisor")
+            try:
+                for who, items in due.items():
+                    said = []
+                    for tid, r in items:
+                        first = " ".join(str(r.get("content", "")).split())
+                        cut = first[:240] + ("..." if len(first) > 240 else "")
+                        said.append(f'task {tid} "{open_[tid].get("title", "")}": your '
+                                    f'message {r.get("id")} at {r.get("ts")}, "{cut}"')
+                    text = (f"[The team has gone quiet: no turn has run for {mins} minutes and "
+                            f"nothing waiting wakes anyone. You spoke last on "
+                            f"{'; and on '.join(said)}. If that work is yours, carry on with it "
+                            f"now. If someone else must act, send it to them as work or a "
+                            f"question: status, fyi and ack wake nobody, which is how work "
+                            f"stalls. If it is finished, or waiting on a person, say so with "
+                            f"update_task (done or blocked) and this stops.]")
+                    bus.send_kind(who, text, kind="reminder", task_id=items[0][0])
+                    self.observer.record_event("idle_nudge", agent=who,
+                                               tasks=[tid for tid, _ in items],
+                                               idle_s=round(now - self._idle_since),
+                                               count=max(counts[t]["n"] for t, _ in items))
+                    self._log(f"[supervisor] team quiet {mins} min: reminded {who} of "
+                              f"{', '.join(tid for tid, _ in items)}")
+            finally:
+                if hasattr(bus, "close"):
+                    bus.close()
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(counts), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception as e:
+            self._log(f"[supervisor] idle nudge: {type(e).__name__}: {e}")
+
     def _escalate(self, agent: str, streak: int, reply: str) -> None:
         """One message, to whoever can act, after a run of failed wakes."""
         mgr = self._find_manager()
@@ -2802,6 +2932,7 @@ class Supervisor:
             self._channel_digests()
             self._notify_people()
             self._sweep_due_tasks()
+            self._nudge_idle()
             reaped = self._reap()
             self._schedule_memory_reviews()
             self._serve_distill_requests()

@@ -7,6 +7,22 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.55.0] - 2026-12-17
+
+### Added
+- **A team gone quiet with work in hand is reminded of it.** Only waking
+  mail starts a turn. On theseus, coder ended a turn with "Item 2 in
+  progress ... Next: run least_squares" in a status post, its conversation
+  was handed over at the size limit in the same moment, and nobody ran for
+  16 hours until the operator asked; the day before, a request made in a
+  status post sat the same way. Now, once no turn has run and nothing
+  waking has waited for ten minutes, whoever spoke last on each open task
+  gets one `reminder` quoting what they said: carry on, hand it on as work
+  or a question, or mark the task done or blocked. Tasks whose last word
+  was to a person are left alone. Once per quiet stretch, at most three
+  times per task until a person speaks on it or its status changes.
+  `"idle_nudge": {"after_min": 10, "max": 3}` in the roster, or `false`.
+
 ## [4.54.1] - 2026-12-16
 
 ### Fixed
@@ -2610,7 +2626,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.54.1...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.55.0...HEAD
+[4.55.0]: https://github.com/roelle/a-team/compare/v4.54.1...v4.55.0
 [4.54.1]: https://github.com/roelle/a-team/compare/v4.54.0...v4.54.1
 [4.54.0]: https://github.com/roelle/a-team/compare/v4.53.1...v4.54.0
 [4.53.1]: https://github.com/roelle/a-team/compare/v4.53.0...v4.53.1
