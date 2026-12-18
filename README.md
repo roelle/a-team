@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.55.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.56.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.55.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.56.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -1822,6 +1822,10 @@ Check sample size and variance before calling a winner. ...
   secret). The key travels in an `Authorization: Bearer` header. It does not
   embed, so candidates come from words. Set under `memory_recall`, and it
   also serves `memory_triggers.judge` and `principle_judge`.
+- **Choose a cheap judge.** It is asked several times a turn, for a line of
+  JSON, so its price adds up while a small model does the job. The app's
+  Admin page sets it (**Judge model**, under Agents), as it sets agents'
+  models.
 - **The host's own model.** `"judge_via": "runner"` asks the team's runner:
   a host runner with a `judge` verb answers with the host's model (the
   roster's `"judge"` names it, if the host takes one). No second API key.
@@ -2812,7 +2816,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.55.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.56.0"
 python -m ateam.supervisor --version
 ```
 

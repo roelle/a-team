@@ -540,6 +540,7 @@ class App:
                            for a in roster.get("agents", [])],
                 "fields": list(actions.AGENT_FIELDS),
                 "memory_model": roster.get("memory_model"),
+                "judge": actions.judge_model(t.dir),
                 "avatars": actions.avatars(t.dir),
                 "norms": actions.norms(t.dir),
                 "quiet_mail": rec.quiet_mail() if hasattr(rec, "quiet_mail") else None,
@@ -548,6 +549,10 @@ class App:
                            for p in roster_lib.people(roster)],
                 "links": sorted(n for n in people.names()
                                 if n.lower() not in roster_lib.aliases(roster))}
+
+    def judge(self, team: str, body: dict) -> dict:
+        """The model that judges memory recall and triggers; empty for the default."""
+        return actions.set_judge_model(self.team(team).dir, body.get("model") or "")
 
     def operator(self, team: str, body: dict) -> dict:
         """Who the team works for: the name shown on what you post, and
@@ -978,6 +983,7 @@ class Handler(BaseHTTPRequestHandler):
                      "/api/clear_waiting": self.app.clear_waiting,
                      "/api/message": self.app.message, "/api/operator": self.app.operator,
                      "/api/person": self.app.person_admin,
+                     "/api/judge": self.app.judge,
                      "/api/feedback": self.app.feedback}
             if path == "/api/new_team":
                 return self._json(self.app.new_team(body))

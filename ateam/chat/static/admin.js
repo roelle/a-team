@@ -110,6 +110,24 @@ $("#me-form").onsubmit = async (e) => {
   } catch (err) { toast(err.message, true); }
 };
 
+// The model that judges memory recall and triggers (roster memory_recall).
+function renderJudge() {
+  const j = S.admin.judge || {}; const form = $("#judge-form");
+  const input = $("[name=model]", form);
+  input.value = j.model || ""; input.placeholder = j.default ? `default: ${j.default}` : "";
+  input.disabled = !j.on; $("button", form).disabled = !j.on;
+  $("#judge-note").textContent = !j.on ? "Memory recall is off on this team, so nothing is judged."
+    : `Judging on ${j.model || j.default}` + (j.via === "openai" && j.base_url ? ` through ${j.base_url}`
+      : j.via ? ` (${Array.isArray(j.via) ? "a command" : j.via})` : "") + ".";
+}
+$("#judge-form").onsubmit = async (e) => {
+  e.preventDefault(); const fd = new FormData(e.target);
+  try {
+    const j = await api("/api/judge", { model: fd.get("model") });
+    toast(`judge: ${j.model || j.default}`); await openTeam();
+  } catch (err) { toast(err.message, true); }
+};
+
 // The roster's people, and the a-chat links (the app's, not the team's).
 function renderPeople() {
   const rows = (S.admin.people || []).map((p) => `<tr data-name="${esc(p.name)}">
@@ -163,7 +181,7 @@ $("#add-person").onsubmit = async (e) => {
 };
 
 function renderAgents() {
-  renderQuiet(); renderMe(); renderPeople();
+  renderQuiet(); renderMe(); renderJudge(); renderPeople();
   $("#me-pic").innerHTML = picHTML("user");
   $("#agents").innerHTML = S.admin.agents.map((a) => `<tr data-name="${esc(a.name)}">
     <td data-label="Picture">${picHTML(a.name)}</td>

@@ -7,6 +7,18 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.56.0] - 2026-12-18
+
+### Added
+- **The judge model is set from the Admin page.** Memory recall asks its
+  judge, several times a turn, which memories apply and whether they
+  helped, and triggers use it too. It was named only in `roster.json`, and
+  on theseus it was Gemini 3.8 Flash, about fourteen times the price per
+  token of DeepSeek Flash. **Judge model**, under Agents, shows it and sets
+  it as agents' models are set: saved through the roster's history, used
+  from the next judgement with no restart, empty for the default, bounded
+  by `models.allowed` with `judge_only` allowed too.
+
 ## [4.55.0] - 2026-12-17
 
 ### Added
@@ -2626,7 +2638,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.55.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.56.0...HEAD
+[4.56.0]: https://github.com/roelle/a-team/compare/v4.55.0...v4.56.0
 [4.55.0]: https://github.com/roelle/a-team/compare/v4.54.1...v4.55.0
 [4.54.1]: https://github.com/roelle/a-team/compare/v4.54.0...v4.54.1
 [4.54.0]: https://github.com/roelle/a-team/compare/v4.53.1...v4.54.0

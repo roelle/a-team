@@ -665,6 +665,59 @@ def set_operator(team_dir, name: str, handles=()) -> dict:
     return roster_lib.operator(doc)
 
 
+def _judge_field(cfg: dict) -> str:
+    """Where the judge's model is named: the agy CLI reads "agy_model",
+    every other judge "judge"."""
+    return "agy_model" if cfg.get("judge_via") == "agy" else "judge"
+
+
+def judge_model(team_dir) -> dict:
+    """The model that judges memory recall and triggers, for a client:
+    {"on", "model" (the roster's, or None), "default", "via", "base_url"}."""
+    from . import recall
+    cfg = recall.config(team_dir)
+    if cfg is None:
+        return {"on": False, "model": None, "default": None, "via": None, "base_url": None}
+    field = _judge_field(cfg)
+    raw = roster_lib.load(_roster_path(team_dir)).get("memory_recall")
+    own = raw.get(field) if isinstance(raw, dict) else None
+    return {"on": True, "model": own or None, "default": recall.DEFAULTS[field],
+            "via": cfg.get("judge_via"), "base_url": cfg.get("base_url")}
+
+
+def set_judge_model(team_dir, model: str) -> dict:
+    """Put the recall and trigger judge on `model`; empty goes back to the
+    default. It is asked several times a turn, so a cheap model matters. A
+    roster's models.allowed bounds it as it bounds agents, its judge_only
+    models allowed too. Recall reads the roster on each use, so the next
+    judgement uses it, with no restart."""
+    _guard()
+    from . import models
+    model = str(model or "").strip()
+    path = _roster_path(team_dir)
+    doc = roster_lib.load(path)
+    raw = doc.get("memory_recall")
+    if not raw:
+        raise OperatorError("memory recall is off on this team, so there is no judge to set")
+    cfg = raw if isinstance(raw, dict) else {}
+    bounds = models.choice(team_dir)
+    if model and bounds["allowed"] and model not in bounds["allowed"] + bounds["judge_only"]:
+        raise OperatorError(f"{model!r} is not in the roster's models.allowed or judge_only: "
+                            f"{', '.join(bounds['allowed'] + bounds['judge_only'])}")
+    field = _judge_field(cfg)
+    if model:
+        cfg[field] = model
+    else:
+        cfg.pop(field, None)
+    doc["memory_recall"] = cfg or True
+    try:
+        roster_lib.normalize(doc, source=str(path))
+    except roster_lib.RosterError as e:
+        raise OperatorError(str(e)) from None
+    roster_lib.save(path, doc)
+    return judge_model(team_dir)
+
+
 def set_person(team_dir, name: str, handles=None, about=None) -> dict:
     """Add someone to the roster's `people`, or change their handles or
     what agents are told about them; None leaves a field as it is."""

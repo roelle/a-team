@@ -36,6 +36,15 @@
         <th title="The name it is shown by, and answers to as @alias">Alias</th><th></th></tr></thead>
       <tbody id="agents"></tbody>
     </table>
+    <h3>Judge model</h3>
+    <p class="sub">The model asked, several times a turn, which memories apply to what an agent is
+      handling and, afterwards, whether they helped. It is called often and answers in a line, so a
+      cheap model does. Empty goes back to the default.</p>
+    <form id="judge-form" class="row-form">
+      <input name="model" class="wide" title="The model name as the judge's endpoint knows it">
+      <button class="btn">Save</button>
+    </form>
+    <div id="judge-note" class="sub"></div>
     <h3>Channel mail</h3>
     <div id="quiet" class="sub"></div>
     <h3>You</h3>

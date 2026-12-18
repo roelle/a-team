@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.55.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.56.0"
 a-team
 ```
 
@@ -109,6 +109,12 @@ The **Admin** page has four tabs:
   is already an agent's name or alias is refused and nothing is saved;
   clearing both removes the block. Posts are still recorded under the
   login, as the note under the form says.
+  **Judge model** is the model memory recall asks, several times a turn,
+  which memories apply and whether they helped; triggers use it too. It is
+  saved as `memory_recall.judge` in the roster (`agy_model` when it judges
+  through the agy CLI) and used from the next judgement, with no restart.
+  Empty goes back to the default. A roster's `models.allowed` bounds it, with
+  its `judge_only` models allowed too. Off when the team has no recall.
 - **Norms**: edit `NORMS.md`. Agents read it when a conversation starts.
   **Lessons in common** lists lessons three or more agents learned
   separately, as candidates for a norm. **Draft** puts one in the editor for
