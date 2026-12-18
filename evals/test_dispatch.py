@@ -269,6 +269,34 @@ def test_an_escalation_to_the_user_is_not_an_answer(team, capsys):
     assert any("failed 3 turns" in m.content for m in load_transport("user").peek())
 
 
+def test_mail_waiting_on_an_agent_just_out_of_backoff_is_not_idle(team, capsys):
+    """A pass skips an agent in backoff; the idle check comes after. On a
+    loaded machine (the 4.56.0 release suite) the backoff ran out between
+    the two, the agent no longer counted as waiting, and the episode ended
+    "team went idle" after two turns with its mail queued. Here every pass
+    that does nothing takes long enough for the backoff to run out."""
+    (team / "roster.json").write_text(json.dumps({"agents": [
+        {"name": "coder", "role": "works"}]}))
+    load_transport("user").send("coder", "go")
+    sup = Supervisor(["coder"], Broken({}), quiet=False, poll=0.02)
+    real = sup._pass
+
+    def slow_pass(*a, **k):
+        begun, reaped = real(*a, **k)
+        if not begun and not reaped:
+            for agent in sup._backoff:
+                sup._backoff[agent] = time.monotonic() - 0.001
+        return begun, reaped
+
+    sup._pass = slow_pass
+    try:
+        sup.run_until_idle()
+    finally:
+        sup.close()
+    assert "failed 3 turns in a row" in sup.stopped, sup.stopped
+    assert len(load_transport("coder").peek()) == 1, "the mail must survive"
+
+
 def test_a_crash_in_begin_is_a_failed_turn_not_a_dead_supervisor(team):
     class CrashOnBegin(ScriptedRunner):
         def begin(self, agent, message):

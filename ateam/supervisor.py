@@ -3064,8 +3064,13 @@ class Supervisor:
                 if self._preparing:             # a turn waiting on its recall
                     time.sleep(0.2)
                     continue
+                # In backoff or just out of it: the pass that skipped it
+                # may have run before the backoff ended and this check
+                # after, and on a loaded machine that ended the episode as
+                # idle with the agent's mail waiting. Out of it, the next
+                # pass starts it.
                 stuck = [a for a in self.transports
-                         if self._backoff.get(a, 0.0) > time.monotonic()
+                         if a in self._backoff
                          and self._has_waking_mail(self.transports[a])]
                 if stuck:
                     # Mail is waiting on an agent in backoff. Give it time,

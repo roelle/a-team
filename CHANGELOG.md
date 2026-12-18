@@ -7,6 +7,19 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.56.1] - 2026-12-18
+
+### Fixed
+- **An episode no longer ends as idle with mail waiting on an agent just out
+  of backoff.** After a failed turn an agent waits out a backoff, and a
+  pass skips it meanwhile. The idle check after the pass counted it as
+  waiting only while the backoff was still running, so if the backoff ran
+  out between the two, as it can on a loaded machine, `run_until_idle`
+  stopped with "team went idle" and the agent's mail queued. It failed the
+  4.56.0 release suite once. An agent that has failed and has waking mail
+  now keeps the episode open until the next pass starts it or the
+  escalation limit ends it.
+
 ## [4.56.0] - 2026-12-18
 
 ### Added
@@ -2638,7 +2651,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.56.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.56.1...HEAD
+[4.56.1]: https://github.com/roelle/a-team/compare/v4.56.0...v4.56.1
 [4.56.0]: https://github.com/roelle/a-team/compare/v4.55.0...v4.56.0
 [4.55.0]: https://github.com/roelle/a-team/compare/v4.54.1...v4.55.0
 [4.54.1]: https://github.com/roelle/a-team/compare/v4.54.0...v4.54.1
