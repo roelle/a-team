@@ -221,6 +221,77 @@ def test_the_tool_parses_the_condition_and_says_what_it_costs(team, tmp_path):
     assert out.startswith("[error:") and "not a condition this can check" in out
 
 
+def _waiting(team, tmp_path, **kw):
+    return tasks.create(team, "sims", "trial", owner="coder",
+                        until={"type": "file_exists", "path": str(tmp_path / "x")}, **kw)
+
+
+def test_a_reminder_set_before_does_not_delay_the_checking(team, tmp_path):
+    """Downstream #33: until= on a task with a reminder a week out was first
+    checked a week out, while the reply said "checked every 5m"."""
+    t = tasks.create(team, "sims", "trial", owner="coder", check_after="7d")
+    out = mcp_tasks._update_task("coder", team, {
+        "task_id": t["id"], "until": f"file_exists:{tmp_path}/x"})
+    assert tasks.get(team, t["id"])["check_after"] <= tasks._now()
+    assert "checked every 5m" in out
+    (tmp_path / "x").write_text("")
+    sent = []
+    assert list(sweep(team, sent)) == ["coder"] and "condition met" in sent[0][1]
+
+
+def test_clearing_the_reminder_with_until_still_checks_it(team, tmp_path):
+    t = tasks.create(team, "sims", "trial", owner="coder", check_after="7d")
+    mcp_tasks._update_task("coder", team, {
+        "task_id": t["id"], "until": f"file_exists:{tmp_path}/x", "check_after": "clear"})
+    assert tasks.get(team, t["id"])["check_after"] <= tasks._now(), "was None: never polled"
+
+
+def test_a_later_start_is_said_and_capped_at_the_deadline(team, tmp_path):
+    t = tasks.create(team, "sims", "trial", owner="coder")
+    out = mcp_tasks._update_task("coder", team, {
+        "task_id": t["id"], "until": f"file_exists:{tmp_path}/x",
+        "check_after": "2090-01-01T00:00:00Z", "poll_every": "10m"})
+    assert "from 2090-01-01T00:00:00Z, then every 10m" in out
+    t = _waiting(team, tmp_path, check_after="2090-01-01T00:00:00Z",
+                 deadline="2080-01-01T00:00:00Z")
+    assert t["check_after"] == "2080-01-01T00:00:00Z"
+    t = _waiting(team, tmp_path, poll_every="1d", deadline=tasks.parse_when("1h"))
+    sweep(team, [])
+    assert tasks.get(team, t["id"])["check_after"] == t["deadline"], "next poll not past it"
+
+
+def test_the_wait_is_gone_once_it_fires(team, tmp_path):
+    t = _waiting(team, tmp_path, deadline="2050-01-01T00:00:00Z")
+    (tmp_path / "x").write_text("")
+    sweep(team, [])
+    after = tasks.get(team, t["id"])
+    assert (after["until"], after["deadline"], after["check_after"]) == (None, None, None)
+    tasks.update(team, t["id"], "coder", check_after="1h")
+    out = mcp_tasks._render([tasks.get(team, t["id"])], team)
+    assert "waiting on" not in out and "reminder at" in out
+    (tmp_path / "x").unlink()
+    sent = []
+    assert list(sweep(team, sent, now="2099-01-01T00:00:00Z")) == ["coder"], \
+        "a plain reminder, not another poll of the old condition"
+
+
+def test_clearing_the_reminder_or_finishing_drops_the_wait(team, tmp_path):
+    t = _waiting(team, tmp_path)
+    out = mcp_tasks._update_task("coder", team, {"task_id": t["id"], "check_after": "clear"})
+    assert tasks.get(team, t["id"])["until"] is None and "waiting on" not in out
+    t = _waiting(team, tmp_path)
+    tasks.update(team, t["id"], "coder", status="done")
+    assert tasks.get(team, t["id"])["until"] is None
+
+
+def test_a_wait_left_unchecked_by_an_older_version_says_so(team, tmp_path):
+    t = _waiting(team, tmp_path)
+    tasks._append(team, {"id": t["id"], "kind": tasks._KIND_SWEPT,
+                         "ts": tasks._now(), "check_after": None})
+    out = mcp_tasks._with_delivery(team, tasks.get(team, t["id"]), "")
+    assert "nothing checks it" in out
+
+
 # --- a team's own words in the brief ------------------------------------------------------
 
 def test_a_team_can_replace_a_section_of_the_brief_and_add_to_an_agent(team):

@@ -82,6 +82,8 @@ const RenderCtx = {
   channelURL: (name) => `/#channel=${encodeURIComponent(name)}`,
   fileURL: (path) => `/api/file?path=${encodeURIComponent(path)}`,
   appLink: (url) => null,           // a link into this app -> {label, title}
+  appHref: (rel) => null,           // "#msg=<id>", "/?team=T#..." -> the full URL here
+  msgURL: (id) => null,             // msg:<id> -> the full URL of that message
 };
 
 // In the order they win when two start at the same place. Text arrives
@@ -99,6 +101,7 @@ const INLINE_RULES = [
   ["mention", /(?<![\w@&#])@([A-Za-z0-9](?:[\w-]|\.(?=\w))*)/g],
   ["channel", /(?<![\w&#\/])#([a-z0-9][a-z0-9_-]{0,39})(?![\w-])/g],
   ["task", /\btask_[0-9a-f]{6,}\b/g],
+  ["msg", /(?<![\w\/#&])msg:([0-9a-f]{12})(?![\w-])/g],
 ];
 
 function href(u) {
@@ -148,6 +151,11 @@ function renderToken(kind, m, ctx) {
       const h = href(m[2]);
       const app = h && ctx.appLink?.(unesc(m[2]));
       if (app) return appLinkHTML(m[2], app, inlineHTML(m[1], ctx));
+      // [label](#msg=<id>): an agent cannot know the address the page is
+      // served at, so a link into this app may leave it out.
+      const here = !h && ctx.appHref?.(unesc(m[2]));
+      const inApp = here && ctx.appLink?.(here);
+      if (inApp) return appLinkHTML(escHTML(here), inApp, inlineHTML(m[1], ctx));
       if (h) return `<a href="${h}" target="_blank" rel="noopener">${inlineHTML(m[1], ctx)}</a>`;
       return `<span class="pill-file" data-path="${m[2]}">${inlineHTML(m[1], ctx)}</span>`;
     }
@@ -165,6 +173,11 @@ function renderToken(kind, m, ctx) {
     case "channel":
       if (!ctx.channel(m[1])) return null;
       return `<a class="chan-link" href="${escHTML(ctx.channelURL(m[1]))}" data-view='${escHTML(JSON.stringify({ type: "channel", id: m[1] }))}'>#${m[1]}</a>`;
+    case "msg": {
+      const u = ctx.msgURL?.(m[1]);
+      const app = u && ctx.appLink?.(u);
+      return app ? appLinkHTML(escHTML(u), app, escHTML(app.label)) : null;
+    }
     case "task": {
       const t = ctx.task(m[0]);
       if (!t) return null;

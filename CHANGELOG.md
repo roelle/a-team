@@ -7,6 +7,35 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.57.0] - 2026-12-21
+
+### Added
+- **Agents can link to a message** (downstream ask #36). The app opened
+  `#msg=<id>` links, but only from a full URL on its own address, which an
+  agent does not know, so `[label](#msg=<id>)` showed as a file pill. A
+  link that starts with `#`, `?` or `/?` now opens in the app like a
+  copied one. A bare `msg:<12-hex id>` is a link too, named
+  `↪ sender: "first words…"` once the message is looked up, as task ids
+  are. Inside backticks it stays text. The message tools say so in one
+  line. Search finds a message by its id or `msg:<id>`, first, and a task
+  by its id.
+
+### Fixed
+- **`until=` is checked when the reply says it is** (downstream ask #33).
+  The condition was first checked at the task's reminder, so a reminder
+  set before, even days out, delayed checking without a word while the
+  reply said "checked every 5m". With `check_after="clear"` in the same
+  call, nothing checked it at all. Setting `until` now starts checking at
+  the next sweep, or at a `check_after` given in the same call, never
+  after the deadline. The reply says when checking starts if it is later.
+  Polls also stop at the deadline instead of up to one interval past it.
+- **A wait is gone once it is over.** After the condition held or the
+  deadline passed, `until`, `poll_every` and `deadline` stayed on the task,
+  so the next plain reminder set on it was checked against the old
+  condition and woke nobody. Firing, finishing the task, or clearing its
+  reminder now removes them. A task left waiting with nothing checking it
+  by an older version says so in the reply, and how to restart it.
+
 ## [4.56.1] - 2026-12-18
 
 ### Fixed
@@ -2651,7 +2680,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.56.1...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.57.0...HEAD
+[4.57.0]: https://github.com/roelle/a-team/compare/v4.56.1...v4.57.0
 [4.56.1]: https://github.com/roelle/a-team/compare/v4.56.0...v4.56.1
 [4.56.0]: https://github.com/roelle/a-team/compare/v4.55.0...v4.56.0
 [4.55.0]: https://github.com/roelle/a-team/compare/v4.54.1...v4.55.0

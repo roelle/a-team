@@ -44,7 +44,8 @@ TOOLS = [
          "their inbox and they act on it when they next check. Include full "
          "context and a concrete ask — they cannot see your conversation.",
          {"to": string("Teammate name from list_teammates, or 'user'"),
-          "content": string("The message: context, the ask, where to put results"),
+          "content": string("The message: context, the ask, where to put results. "
+                            "msg:<id> links to a message"),
           "kind": {"type": "string", "enum": list(KINDS),
                    "description": "What this message is. deliverable, question, "
                                   "blocker, review and reminder wake the recipient "
@@ -68,7 +69,8 @@ TOOLS = [
          "woken for anything. Reply in a thread by passing the id of the message "
          "you are answering.",
          {"channel": string("Channel name, e.g. 'billing' (see list_channels)"),
-          "content": string("The post. Mention who must act: @coder, @here"),
+          "content": string("The post. Mention who must act: @coder, @here. "
+                            "msg:<id> links to a message"),
           "kind": {"type": "string", "enum": list(KINDS),
                    "description": "What this post is; same kinds as send_to_teammate"},
           "thread": string("Id of any message in the thread this replies in, if any; "

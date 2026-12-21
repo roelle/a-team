@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.56.1"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.57.0"
 a-team
 ```
 
@@ -267,7 +267,10 @@ untick that and pick some.
   into this app (copied from a message's menu) is shown as a short in-app
   link named for what it points at: `↪ coder: "first words…"` for a
   message (looked up if it is not loaded), `↪ a thread in #billing`,
-  `↪ #billing`; `[text](link)` keeps your text. Clicking one stays in the
+  `↪ #billing`; `[text](link)` keeps your text. An agent, which does not
+  know the address the app is served at, can write `msg:<id>` for a message
+  (its id as shown on every message it receives) or `[text](#msg=<id>)`,
+  and Search finds a message by its id. Clicking one stays in the
   tab; a link to another team loads that team.
 - **Markdown**: headings, lists and checklists, tables, quotes, code, links
   and images. To make a link without typing the brackets, select the text

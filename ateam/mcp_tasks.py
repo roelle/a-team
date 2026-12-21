@@ -105,7 +105,8 @@ TOOLS = [
          {"task_id": string("Task id"),
           "status": _STATUS,
           "check_after": string(f"When to be reminded: {tasks_lib.WHEN_HELP}. "
-                                "Or 'clear' to remove the reminder"),
+                                "With until, when to start checking. Or 'clear' "
+                                "to remove the reminder and any until"),
           "until": string("Wake me only when this holds: 'file_exists:/path', "
                           "'file_contains:/path:text' or 'pid_exited:1234'"),
           "poll_every": string("How often to re-check until, e.g. '10m'"),
@@ -157,8 +158,10 @@ TOOLS = [
 
 _DELIVERY = ("[reminder set for {when}: it arrives as a message once that time "
              "passes and the sweep next runs; {who}.]")
-_WAITING = ("[waiting on {what}, checked every {every} with no turn spent; "
+_WAITING = ("[waiting on {what}, checked {when} with no turn spent; "
             "you will be messaged when it holds{deadline}; {who}.]")
+_UNCHECKED = ("[waiting on {what}, but nothing checks it: give until again "
+              "to start checking]")
 
 
 def _resolve_context(team_dir: Path | None = None) -> tuple[scope.Scopes, Path]:
@@ -338,10 +341,15 @@ def _with_delivery(team_dir: Path, t: dict, text: str) -> str:
         return text
     who = heartbeat.describe(team_dir)
     if t.get("until") and t.get("status") not in tasks_lib.TERMINAL:
+        what = tasks_lib._describe(t["until"])
+        first = t.get("check_after")
+        if not first:
+            return f"{text}\n" + _UNCHECKED.format(what=what)
+        every = t.get("poll_every") or "5m"
+        when = (f"from {first}, then every {every}" if first > tasks_lib._now()
+                else f"every {every}")
         dl = f", or at {t['deadline']} regardless" if t.get("deadline") else ""
-        return f"{text}\n" + _WAITING.format(
-            what=tasks_lib._describe(t["until"]), every=t.get("poll_every") or "5m",
-            deadline=dl, who=who)
+        return f"{text}\n" + _WAITING.format(what=what, when=when, deadline=dl, who=who)
     if t.get("check_after"):
         return f"{text}\n" + _DELIVERY.format(when=t["check_after"], who=who)
     return text

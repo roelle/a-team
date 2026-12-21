@@ -964,19 +964,24 @@ class Record:
     # --- search ------------------------------------------------------------------------------
 
     def search(self, query: str, limit: int = 50) -> list[dict]:
-        """Case-insensitive substring search over messages, tasks and norms."""
+        """Case-insensitive substring search over messages, tasks and norms.
+        A message's id, or msg:<id> as agents write it, finds that message
+        first."""
         q = (query or "").strip().lower()
         if not q:
             return []
         hits = []
         gone = {n for n, c in self.channels().items() if c.get("deleted")}
+        mid = q.removeprefix("msg:")
         for r in reversed(self.bus()):
             if r.get("from") in PLUMBING_SENDERS or r.get("channel") in gone:
                 continue
-            if q in (r.get("content") or "").lower():
+            if r.get("id") == mid:
+                hits.insert(0, {"type": "message", "item": r})
+            elif q in (r.get("content") or "").lower():
                 hits.append({"type": "message", "item": r})
         for t in self.tasks():
-            text = " ".join(str(t.get(k) or "") for k in ("title", "note", "project", "owner"))
+            text = " ".join(str(t.get(k) or "") for k in ("id", "title", "note", "project", "owner"))
             if q in text.lower():
                 hits.append({"type": "task", "item": t})
         for line in self.norms().splitlines():

@@ -407,10 +407,11 @@ def create(team_dir: Path | str, project: str, title: str,
     }
     if every and not entry["check_after"]:
         entry["check_after"] = duties.first_run(every)
-    if until and not entry["check_after"]:
+    if until:
         # A condition is checked from the next sweep on, not left to wait
-        # for a reminder nobody set.
-        entry["check_after"] = _now()
+        # for a reminder nobody set -- or from the time given with it, but
+        # never after its deadline.
+        entry["check_after"] = _first_check(entry["check_after"], entry["deadline"])
     with filelock.locked(path(team_dir)):
         _check_blockers(snapshot(team_dir), entry["id"], entry["blocked_by"])
         _append(team_dir, entry)
@@ -537,6 +538,11 @@ def update(team_dir: Path | str, task_id: str, by: str, *,
             entry["check_after"] = None
         elif when:
             entry["check_after"] = when
+        if current.get("until") and (final_status in TERMINAL
+                                     or (clear_check_after and not until)):
+            # Finished, or its reminder cleared: nothing is waited on any
+            # more. A wait left behind came back with the next reminder.
+            entry.update(until=None, poll_every=None, deadline=None)
         if schedule == "" and current.get("every"):
             entry.update(every=None, run_due=None)
             if not when:
@@ -553,10 +559,12 @@ def update(team_dir: Path | str, task_id: str, by: str, *,
             entry["evidence"] = evidence.strip()
         if collaborators is not None:
             entry["collaborators"] = [c for c in collaborators if c]
-        if until:
+        if until and final_status not in TERMINAL:
             entry["until"] = until
-            if not when and not current.get("check_after"):
-                entry["check_after"] = _now()
+            # Polling starts now, or at the time given with it. A reminder
+            # set before used to stand in, and delayed it without a word;
+            # with that reminder cleared in the same call, nothing polled.
+            entry["check_after"] = _first_check(when, due_by or current.get("deadline"))
         if poll:
             entry["poll_every"] = poll
         if due_by:
@@ -606,6 +614,12 @@ def update(team_dir: Path | str, task_id: str, by: str, *,
         elif status is not None and status != current.get("status"):
             _notice(team_dir, t, by, f"{current.get('status')} \u2192 {status}")
     return t
+
+
+def _first_check(when: str | None, deadline: str | None) -> str:
+    """When a condition is first checked: `when`, else now; not past `deadline`."""
+    first = when or _now()
+    return min(first, deadline) if deadline else first
 
 
 def _clean(names) -> list[str]:
@@ -1224,6 +1238,8 @@ def sweep(team_dir: Path | str, send, owners=None,
                     every = t.get("poll_every") or "5m"
                     nxt = time.strftime(_FMT, time.gmtime(
                         time.time() + duration_seconds(every)))
+                    if t.get("deadline"):
+                        nxt = min(nxt, t["deadline"])
                     _append(team_dir, {"id": t["id"], "kind": _KIND_SWEPT, "ts": now,
                                        "check_after": nxt})
                     continue
@@ -1246,8 +1262,13 @@ def sweep(team_dir: Path | str, send, owners=None,
                 if isinstance(result, str) and result.lstrip().startswith("[error"):
                     continue
                 if run is None:
-                    _append(team_dir, {"id": t["id"], "kind": _KIND_SWEPT,
-                                       "ts": now, "check_after": None})
+                    entry = {"id": t["id"], "kind": _KIND_SWEPT, "ts": now,
+                             "check_after": None}
+                    if t.get("until"):
+                        # The wait is over. Left attached, it turned the next
+                        # reminder set on this task into another poll.
+                        entry.update(until=None, poll_every=None, deadline=None)
+                    _append(team_dir, entry)
                 else:
                     missed = ([duty_miss] if duty_miss else []) + run["skipped"]
                     entry = {"id": t["id"], "kind": _KIND_SWEPT, "ts": now,

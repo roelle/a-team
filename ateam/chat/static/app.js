@@ -118,6 +118,9 @@ Object.assign(RenderCtx, {
   channelURL: (c) => `/?team=${encodeURIComponent(S.team)}#channel=${encodeURIComponent(c)}`,
   fileURL: (p) => `/api/file?${q({ path: p })}`,
   appLink: (u) => appLink(u),
+  appHref: (r) => /^(#|\/?\?|\/#)/.test(r)
+    ? new URL(r.startsWith("#") ? `/?team=${enc(S.team)}${r}` : r, location.origin).href : null,
+  msgURL: (id) => appURL(`msg=${enc(id)}`),
 });
 const markdown = (src) => markdownHTML(src, RenderCtx);
 
