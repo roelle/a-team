@@ -7,6 +7,25 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.59.0] - 2026-12-22
+
+### Changed
+- **The wiki shows one page at a time, and its pages link to each other.**
+  It was one long scroll of the norms and every memory of every agent, with
+  nothing to click. There is now a sidebar (norms by section, each agent,
+  topics), a home page with what was learned lately, search, and an address
+  for each page, so Back works. A memory named in another memory or in the
+  norms is a link, as are tasks, messages and channels, and each page lists
+  what links to it and what is related. The operator can edit a memory or a
+  section of the norms where it is read; a page an agent changed meanwhile
+  is not saved over. It works at phone width. See
+  [docs/app.md](docs/app.md#the-wiki).
+- **The wiki opens without waiting for the tasks**, and turning a page or
+  searching asks the server for nothing.
+- `GET /api/wiki` also gives each memory's description, reason, date, kind
+  and triggers, and the titles of the tasks and the first words of the
+  messages they name. `norms` and `memories` are as they were.
+
 ## [4.58.0] - 2026-12-22
 
 ### Changed
@@ -2714,7 +2733,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.58.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.59.0...HEAD
+[4.59.0]: https://github.com/roelle/a-team/compare/v4.58.0...v4.59.0
 [4.58.0]: https://github.com/roelle/a-team/compare/v4.57.0...v4.58.0
 [4.57.0]: https://github.com/roelle/a-team/compare/v4.56.1...v4.57.0
 [4.56.1]: https://github.com/roelle/a-team/compare/v4.56.0...v4.56.1

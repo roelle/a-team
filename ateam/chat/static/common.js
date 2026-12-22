@@ -137,7 +137,7 @@ function appLinkHTML(u, app, labelHTML) {
 
 function renderToken(kind, m, ctx) {
   switch (kind) {
-    case "code": return `<code>${m[1]}</code>`;
+    case "code": return ctx.code?.(m[1]) ?? `<code>${m[1]}</code>`;
     case "bold": return `<strong>${inlineHTML(m[1], ctx)}</strong>`;
     case "strike": return `<del>${inlineHTML(m[1], ctx)}</del>`;
     case "italic": return `<em>${inlineHTML(m[1] ?? m[2], ctx)}</em>`;
@@ -184,7 +184,7 @@ function renderToken(kind, m, ctx) {
       return `<a class="task-ref" href="${escHTML(ctx.taskURL(m[0]))}" title="${escHTML(m[0])} · ${escHTML(t.status || "")}"><span class="st ${escHTML(t.status || "")}"></span>${escHTML(t.title)}</a>`;
     }
   }
-  return null;
+  return ctx.token?.(kind, m) ?? null;        // a rule a page added to INLINE_RULES
 }
 
 // A copy button on every code block, as chat apps have: one click takes the

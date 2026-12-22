@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.58.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.59.0"
 a-team
 ```
 
@@ -89,6 +89,26 @@ and **Admin**, for the team you have picked, and ⚙ for your preferences
   <source media="(prefers-color-scheme: dark)" srcset="images/board-dark.png">
   <img alt="The task board: icebox, to do, in progress, blocked, review and done" src="images/board-light.png">
 </picture>
+
+## The wiki
+
+The norms, one page a section, and one page for each memory an agent has
+saved, with the contents at the left. Home lists the norms, the latest
+memories and the principles. Each page has its own address, so Back works
+and a page can be bookmarked or pasted into a message.
+
+- **Links.** A memory's name in the norms or in another memory is a link to
+  it, as are tasks, messages, channels and people's names. `[[its-name]]`
+  links too, and `[[its-name|other words]]` says something else; a
+  one-word name needs the brackets or backticks. Beside each page are the
+  pages that link to it, others that share its unusual words, and its
+  topics: the words three or more pages have in their titles.
+- **Search** (`/`) finds every word you type, in titles, descriptions and
+  text.
+- **Edit** changes a memory or a section of the norms in place, for the
+  operator; people with their own link read it. If an agent changed the
+  page while you were writing, it says so and does not save over it. New
+  memories, the archive and recall are on the Admin page.
 
 ## Admin
 
@@ -433,8 +453,8 @@ untick that and pick some.
   scrolls; its height is kept apart from the message box's.
 - **Search** (⌘K / Ctrl+K, with nothing selected in a text box) covers
   messages, tasks and the team's norms.
-- **Team wiki** opens the team's `NORMS.md` and every agent's saved memories
-  in a new tab. A NORMS.md section whose first lines include a `Triggers:`
+- **Wiki** is the team's `NORMS.md` and every agent's saved memories, a page
+  at a time: see [The wiki](#the-wiki). A NORMS.md section whose first lines include a `Triggers:`
   line, such as `Triggers: send_to_teammate(user)`, comes up in front of
   every agent before a matching call.
 - **Back and Forward** in the browser walk what you opened: each

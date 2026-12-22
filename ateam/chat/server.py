@@ -953,8 +953,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows = Record(self.app.team(team).dir).activity(q.get("agent") or "")
                 return self._json({"events": stamped(rows)})
             if path == "/api/wiki":
-                t = self.app.team(team)
-                return self._json({"norms": Record(t.dir).norms(), "memories": t.memories()})
+                return self._json(self.app.team(team).wiki())
             if path == "/api/events":
                 return self._events(team)
             if path == "/api/file":

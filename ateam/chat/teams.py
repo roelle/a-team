@@ -5,13 +5,16 @@ ateam.actions; this module only knows where teams live on disk and how to
 start the one process that drives them.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-from ateam.record import Record, is_team
+from ateam.record import Record, instant, is_team
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
+_TASK_ID = re.compile(r"\btask_[0-9a-f]{6,}\b")
+_MESSAGE_ID = re.compile(r"(?<![\w-])[0-9a-f]{12}(?![\w-])")
 ARTIFACT_LIMIT = 400_000          # bytes shown inline; more is truncated
 TEXT_SUFFIXES = {".py", ".md", ".txt", ".json", ".jsonl", ".csv", ".diff", ".patch",
                  ".log", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".sh", ".js", ".ts",
@@ -109,11 +112,31 @@ class Team:
                 "truncated": size > ARTIFACT_LIMIT}
 
     def memories(self) -> dict[str, list[dict]]:
-        """Each agent's saved memories, for the wiki view."""
+        """Each agent's saved memories, for the wiki's pages: "content" as
+        saved, "body" without its header, and what the header says."""
         rec = Record(self.dir)
-        return {name: [{"name": m["name"], "content": m["content"][:20000]}
+        return {name: [{**m, "content": m["content"][:20000], "body": m["body"][:20000],
+                        "cut": len(m["content"]) > 20000, "t": instant(m["when"])}
                        for m in sorted(rec.memories(name), key=lambda m: m["name"])]
                 for name in rec.agents()}
+
+    def wiki(self) -> dict:
+        """Everything the wiki shows, at once, so that turning a page, a
+        search and "linked from" ask for nothing more: the norms, the
+        memories, and what the tasks and messages they name are called."""
+        rec = Record(self.dir)
+        norms, memories = rec.norms(), self.memories()
+        text = "\n".join([norms, *(f"{m['description']}\n{m['why']}\n{m['body']}"
+                                   for ms in memories.values() for m in ms)])
+        tasks, ids = set(_TASK_ID.findall(text)), set(_MESSAGE_ID.findall(text))
+        gone = {n for n, c in rec.channels().items() if c.get("deleted")}
+        return {"norms": norms, "memories": memories,
+                "tasks": {t["id"]: {"id": t["id"], "title": t.get("title"), "status": t.get("status")}
+                          for t in rec.tasks() if t["id"] in tasks} if tasks else {},
+                "messages": {m["id"]: {"from": m.get("from"), "ts": m.get("ts"), "t": instant(m.get("ts")),
+                                       "text": " ".join((m.get("content") or "").split())[:160]}
+                             for m in (rec.bus() if ids else [])
+                             if m.get("id") in ids and m.get("channel") not in gone}}
 
     # --- the supervisor ------------------------------------------------------------
 
