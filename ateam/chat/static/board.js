@@ -574,8 +574,17 @@ function listen() {
     if (stream === "bus" && !item.task_id) return;
     soon();
   };
-  S.events.onerror = () => { setTimeout(() => { if (S.events.readyState === 2) listen(); }, 3000); };
+  S.events.onerror = () => { setTimeout(() => { if (S.events?.readyState === 2) listen(); }, 3000); };
 }
+// A browser opens six connections to one address, over all its tabs, and
+// each page listening for changes holds one: with six tabs open the next
+// request waits for good. A board nobody is looking at gives its up.
+let unwatched = null;
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(unwatched);
+  if (document.hidden) unwatched = setTimeout(() => { S.events?.close(); S.events = null; }, 20000);
+  else if (S.team && S.state && !S.events) { listen(); refresh().then(render).catch(() => {}); }
+});
 
 function saveBoardPrefs() { save(`agyboard.prefs.${S.team}`, { lanes: $("#lanes").value, closed: $("#show-closed").checked }); }
 $("#detail-close").onclick = closeDetail;

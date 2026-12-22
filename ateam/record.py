@@ -15,6 +15,7 @@ parses the files itself and none of them drifts when a format changes.
 
 Everything here reads. Changing the team goes through ateam.actions.
 """
+import bisect
 import functools
 import hashlib
 import json
@@ -280,12 +281,30 @@ class Record:
     # --- the work ------------------------------------------------------------------
 
     def tasks(self) -> list[dict]:
-        from . import tasks as tasks_lib
         try:
-            return sorted(tasks_lib.snapshot(self.team_dir).values(),
+            return sorted((dict(t) for t in self._task_log()[1].values()),
                           key=lambda t: t.get("updated_at") or "", reverse=True)
         except Exception:
             return []
+
+    def _task_log(self) -> tuple[list[dict], dict[str, dict]]:
+        """The task log's entries and the state they fold into, read again
+        only when the log changes: one refresh of the app wanted them five
+        times. Shared between callers: do not change them."""
+        from . import tasks as tasks_lib
+        try:
+            st = tasks_lib.path(self.team_dir).stat()
+            sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+        except OSError:
+            return [], {}
+        key = (str(self.team_dir), "tasks")
+        hit = _BUS.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        entries = tasks_lib.read(self.team_dir)
+        out = (entries, tasks_lib.fold(entries))
+        _BUS[key] = (sig, out)
+        return out
 
     def tasks_signature(self) -> tuple:
         """Changes when the tasks, the roster or a non-tool-call event does:
@@ -412,12 +431,11 @@ class Record:
         ("inferred", split evenly if it had several). Turns with neither are
         nobody's. An estimate, and labelled as one.
         """
-        from . import tasks as tasks_lib
         active_states = {"claimed", "running", "review"}
         spans: dict[str, list[tuple[float, float, str]]] = {}  # agent -> [(start, end, task)]
         state: dict[str, dict] = {}
         open_since: dict[str, tuple[str, float]] = {}            # task -> (agent, start)
-        for rec in tasks_lib.read(self.team_dir):
+        for rec in self._task_log()[0]:
             tid, ts = rec["id"], instant(rec.get("ts"))
             if ts is None:
                 continue
@@ -434,18 +452,24 @@ class Record:
             spans.setdefault(agent, []).append((start, float("inf"), tid))
         out: dict[str, dict] = {}
 
-        def add(tid, agent, ev, share, how):
+        def split(ev, n):
+            """A turn's (input, output, total) tokens, for each of n tasks."""
+            inp = int(ev.get("input_tokens") or 0) * (1 / n)
+            outp = int(ev.get("output_tokens") or 0) * (1 / n)
+            return round(inp), round(outp), round(inp + outp)
+
+        def add(tid, agent, turns, each, how):
             u = out.setdefault(tid, {"turns": 0, "input_tokens": 0, "output_tokens": 0,
                                      "tokens": 0, "direct": 0, "inferred": 0, "agents": {}})
-            inp = int(ev.get("input_tokens") or 0) * share
-            outp = int(ev.get("output_tokens") or 0) * share
-            u["turns"] += 1
-            u["input_tokens"] += round(inp)
-            u["output_tokens"] += round(outp)
-            u["tokens"] += round(inp + outp)
-            u[how] += 1
-            u["agents"][agent] = u["agents"].get(agent, 0) + round(inp + outp)
+            inp, outp, both = each
+            u["turns"] += turns
+            u["input_tokens"] += inp
+            u["output_tokens"] += outp
+            u["tokens"] += both
+            u[how] += turns
+            u["agents"][agent] = u["agents"].get(agent, 0) + both
 
+        unnamed: dict[str, list[tuple[float, dict]]] = {}        # agent -> [(ts, turn)]
         for ev in self._events():
             if ev.get("event") != "turn":
                 continue
@@ -455,20 +479,40 @@ class Record:
             named = [t for t in ((ev.get("trigger") or {}).get("task_ids") or []) if t]
             if named:
                 for t in named:
-                    add(t, agent, ev, 1 / len(named), "direct")
-                continue
-            working = [tid for start, end, tid in spans.get(agent, []) if start <= ts <= end]
-            for t in working:
-                add(t, agent, ev, 1 / len(working), "inferred")
+                    add(t, agent, 1, split(ev, len(named)), "direct")
+            elif agent in spans:
+                unnamed.setdefault(agent, []).append((ts, ev))
+        # A turn gives each task its agent was working the same amount, so a
+        # task's share is a difference of running totals over its span.
+        # Comparing every turn with every span took five seconds on a team
+        # of 25,000 turns and 3,000 tasks, again after each turn.
+        for agent, turns in unnamed.items():
+            turns.sort(key=lambda x: x[0])
+            mine = [s for s in spans[agent] if s[0] <= s[1]]
+            starts, ends = sorted(s[0] for s in mine), sorted(s[1] for s in mine)
+            totals = [(0, 0, 0)]
+            for ts, ev in turns:
+                n = bisect.bisect_right(starts, ts) - bisect.bisect_left(ends, ts)
+                if n:
+                    totals.append(tuple(map(sum, zip(totals[-1], split(ev, n)))))
+                else:
+                    totals.append(totals[-1])
+            at = [ts for ts, _ in turns]
+            for start, end, tid in mine:
+                lo, hi = bisect.bisect_left(at, start), bisect.bisect_right(at, end)
+                if hi > lo:
+                    add(tid, agent, hi - lo,
+                        tuple(b - a for a, b in zip(totals[lo], totals[hi])), "inferred")
         return out
 
-    def task_tree(self) -> dict:
+    def task_tree(self, usage: dict | None = None) -> dict:
         """{"levels": [names], "nodes": {id: {children, level, depth, path,
         done, total, archived_by, tokens}}}: the shape of the work, with each
-        task's tokens summed over everything under it."""
+        task's tokens summed over everything under it. `usage` is
+        task_usage(), from a caller that has it already."""
         from . import tasks as tasks_lib
-        shape = tasks_lib.tree(self.team_dir)
-        usage = self.task_usage()
+        shape = tasks_lib.tree(self.team_dir, self._task_log()[1])
+        usage = self.task_usage() if usage is None else usage
         memo: dict[str, int] = {}
 
         def tokens(tid, stack=()):

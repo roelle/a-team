@@ -7,6 +7,40 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.58.0] - 2026-12-22
+
+### Changed
+- **Chat opens without waiting for the tasks.** The page waited for the
+  whole state, including what each task cost, before drawing anything. It
+  now opens on what a conversation needs (`/api/state?quick=1`, which says
+  `"partial": true`) and fills in tasks, presence and Waiting on you after.
+  The app also reads every team's logs when it starts, so the first page
+  opened after a restart does not wait for them, and reading a large event
+  log no longer holds up reading the messages.
+- **Large answers are compressed** for browsers that take gzip. The board
+  of a 3,000-task team is 0.9 MB instead of 5.1, which counts over a tunnel
+  or a VPN.
+
+### Fixed
+- **Opening Chat or the Board on a busy team no longer takes minutes**
+  (downstream). To say what each task cost, the app compared every turn
+  with every task its agent had ever had open, twice, again after each
+  turn, and with several pages open the next turn came before it was done.
+  At 40,000 messages, 25,000 turns and 3,000 tasks a refresh after a turn
+  took 4.6 seconds and now takes 0.2, with the same numbers. With a turn
+  ending every two seconds and three other pages open, opening Chat went
+  from 14 seconds and up to under 0.1, and the Board from 22 to about 0.1.
+- **A board tab out of sight gives up its connection.** A browser opens six
+  connections to one address over all its tabs, and each open Chat or Board
+  holds one to hear of changes, so with six open, the next page waited for
+  good. A board hidden for 20 seconds lets go of its own and catches up
+  when you return. Chat tabs keep theirs, for the unread mark in the title.
+- **A wait changed later is still checked by its deadline.** Found by
+  theseus's review of 4.57.0: `check_after` or `deadline` given without
+  `until`, for a wait already set, could put the next check past the
+  deadline. `until` on a task being finished is now refused, as a reminder
+  is, instead of dropped without a word.
+
 ## [4.57.0] - 2026-12-21
 
 ### Added
@@ -2680,7 +2714,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.57.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.58.0...HEAD
+[4.58.0]: https://github.com/roelle/a-team/compare/v4.57.0...v4.58.0
 [4.57.0]: https://github.com/roelle/a-team/compare/v4.56.1...v4.57.0
 [4.56.1]: https://github.com/roelle/a-team/compare/v4.56.0...v4.56.1
 [4.56.0]: https://github.com/roelle/a-team/compare/v4.55.0...v4.56.0

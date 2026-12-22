@@ -388,7 +388,7 @@ async function loadTeams() {
 async function openTeam() {
   save("agychat.team", S.team);
   renderNav("chat", S.team, () => { renderMessages(); renderAgents(); renderViewTasks(); redrawThread(S.thread); });
-  await refreshState();
+  await refreshState({ quick: 1 });          // enough to draw a conversation; the rest below
   const v = linkedView() || load(`agychat.view.${S.team}`, null);
   const chans = Object.keys(S.state.channels || {});
   const open = chans.filter((c) => !S.state.channels[c].archived);
@@ -404,6 +404,9 @@ async function openTeam() {
   if (linkedMsg()) goToMessage(linkedMsg());
   else if (linkedView() && linkedThread()) openThread(linkedThread()).catch(() => {});
   listen();
+  // Tasks and presence come from the whole event log, and a conversation
+  // does not wait for them.
+  refreshState().catch((e) => toast(e.message, true));
 }
 
 // The board links here as /?team=T#channel=billing, #channel=billing&thread=<id>
@@ -444,8 +447,9 @@ function remember(h) {
 window.addEventListener("hashchange", restore);
 window.addEventListener("popstate", restore);
 
-async function refreshState() {
-  S.state = await api(`/api/state?${q({})}`);
+async function refreshState(how = {}) {
+  const wasPartial = S.state?.partial;
+  S.state = await api(`/api/state?${q(how)}`);
   // An open tab keeps the code it loaded. When the server has been updated
   // since, say so: otherwise a fix that has shipped looks like it has not.
   S.loadedVersion ??= S.state.app_version;
@@ -482,7 +486,9 @@ async function refreshState() {
   $("#new-channel")?.classList.toggle("hidden", !!S.state.member);
   renderSidebar(); renderAgents(); renderTasks(); renderSupervisor();
   if (S.view) { renderViewTasks(); renderBookmarks(); }
-  if (tasksMoved && S.view && S.messagesFor === viewKey(S.view)) { renderMessages(); redrawThread(S.thread); }
+  // Task ids in what is already drawn become links once the tasks are here.
+  const named = wasPartial && !S.state.partial && S.messages.some((m) => /\btask_/.test(m.content || ""));
+  if ((tasksMoved || named) && S.view && S.messagesFor === viewKey(S.view)) { renderMessages(); redrawThread(S.thread); }
 }
 
 function renderSupervisor() {
@@ -745,7 +751,7 @@ function renderTasks() {
       ${t.requires_review ? `<span class="tag ${t.reviewed ? "ok" : "rev"}">${t.reviewed ? "reviewed" : "needs review"}</span>` : ""}
       ${t.check_after ? `<span class="tag" title="reminder">⏰ ${esc(String(t.check_after).slice(5, 16))}</span>` : ""}
       ${t.until ? `<span class="tag">waiting on condition</span>` : ""}</div></div>`).join("")).join("")
-    : `<div class="task-group">no tasks</div>`;
+    : `<div class="task-group">${S.state.partial ? "loading…" : "no tasks"}</div>`;
 }
 
 async function openView(v, { jump = true } = {}) {

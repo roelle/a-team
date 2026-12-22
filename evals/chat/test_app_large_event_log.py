@@ -305,10 +305,10 @@ def test_the_state_is_shared_per_person_and_right_under_a_crowd(server):
     n = {"runs": 0}
     real = app._state
 
-    def counting(team):
+    def counting(*a):
         n["runs"] += 1
         time.sleep(0.2)
-        return real(team)
+        return real(*a)
     app._state = counting
     out = []
     ts = [threading.Thread(target=lambda: out.append(call(port, "GET", "/api/state?team=demo", token=app.token)))

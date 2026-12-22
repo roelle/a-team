@@ -292,6 +292,26 @@ def test_a_wait_left_unchecked_by_an_older_version_says_so(team, tmp_path):
     assert "nothing checks it" in out
 
 
+def test_a_wait_changed_later_is_still_checked_by_its_deadline(team, tmp_path):
+    """Found by theseus's qa in 4.57.0: only a call that also gave until was
+    capped, and the reply named a first check after the deadline."""
+    due = tasks.parse_when("2h")
+    t = _waiting(team, tmp_path, deadline=due)
+    out = mcp_tasks._update_task("coder", team, {"task_id": t["id"], "check_after": "3d"})
+    assert tasks.get(team, t["id"])["check_after"] == due and f"from {due}" in out
+    t = _waiting(team, tmp_path, check_after="1h")
+    soon = tasks.parse_when("10m")
+    tasks.update(team, t["id"], "coder", deadline=soon)
+    assert tasks.get(team, t["id"])["check_after"] == soon
+
+
+def test_until_on_a_task_being_finished_is_refused(team, tmp_path):
+    t = tasks.create(team, "sims", "trial", owner="coder")
+    with pytest.raises(tasks.TaskError, match="nothing would check"):
+        tasks.update(team, t["id"], "coder", status="done",
+                     until={"type": "file_exists", "path": str(tmp_path / "x")})
+
+
 # --- a team's own words in the brief ------------------------------------------------------
 
 def test_a_team_can_replace_a_section_of_the_brief_and_add_to_an_agent(team):

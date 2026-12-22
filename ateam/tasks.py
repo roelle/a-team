@@ -310,8 +310,14 @@ def snapshot(team_dir: Path | str) -> dict[str, dict]:
     that had been running the entire time would have -- which is what
     "return to a project after a power cycle" means here.
     """
+    return fold(read(team_dir))
+
+
+def fold(entries: list[dict]) -> dict[str, dict]:
+    """Task state from log entries in file order: snapshot() for a caller
+    that has already read them."""
     state: dict[str, dict] = {}
-    for rec in read(team_dir):
+    for rec in entries:
         tid = rec["id"]
         if rec.get("kind", _KIND_CREATED) == _KIND_CREATED:
             state[tid] = {k: rec.get(k) for k in
@@ -519,6 +525,9 @@ def update(team_dir: Path | str, task_id: str, by: str, *,
         if when and final_status in TERMINAL:
             raise TaskError(f"task {task_id} is {final_status}; a reminder on "
                             f"it would never fire")
+        if until and final_status in TERMINAL:
+            raise TaskError(f"task {task_id} is {final_status}; nothing would "
+                            f"check until on it")
         # Closing a duty when a pass was done is what ended duties before:
         # the run is recorded by complete_task, and the duty is ended on
         # purpose, by the operator or with every="" in the same call.
@@ -559,12 +568,17 @@ def update(team_dir: Path | str, task_id: str, by: str, *,
             entry["evidence"] = evidence.strip()
         if collaborators is not None:
             entry["collaborators"] = [c for c in collaborators if c]
-        if until and final_status not in TERMINAL:
+        if until:
             entry["until"] = until
             # Polling starts now, or at the time given with it. A reminder
             # set before used to stand in, and delayed it without a word;
             # with that reminder cleared in the same call, nothing polled.
             entry["check_after"] = _first_check(when, due_by or current.get("deadline"))
+        elif (when or due_by) and current.get("until") and not current.get("every"):
+            # A new time or deadline for a wait already set: still not past
+            # the deadline.
+            entry["check_after"] = _first_check(when or current.get("check_after"),
+                                                due_by or current.get("deadline"))
         if poll:
             entry["poll_every"] = poll
         if due_by:

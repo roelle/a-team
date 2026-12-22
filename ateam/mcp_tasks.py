@@ -106,7 +106,8 @@ TOOLS = [
           "status": _STATUS,
           "check_after": string(f"When to be reminded: {tasks_lib.WHEN_HELP}. "
                                 "With until, when to start checking. Or 'clear' "
-                                "to remove the reminder and any until"),
+                                "to remove the reminder and any until set "
+                                "before"),
           "until": string("Wake me only when this holds: 'file_exists:/path', "
                           "'file_contains:/path:text' or 'pid_exited:1234'"),
           "poll_every": string("How often to re-check until, e.g. '10m'"),

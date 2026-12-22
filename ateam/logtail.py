@@ -23,7 +23,8 @@ from pathlib import Path
 # process, which is why a reader that has no use for tool calls must not
 # keep them.
 _TAILS: dict[tuple, dict] = {}
-_LOCK = threading.Lock()
+_LOCK = threading.Lock()                # for _LOCKS
+_LOCKS: dict[tuple, threading.Lock] = {}
 _GEN = itertools.count()                # a log read anew never repeats a signature
 
 #: How far into a line the event's kind is looked for before parsing it:
@@ -35,6 +36,13 @@ BLOCK = 8 << 20
 
 def _marker(kind: str) -> bytes:
     return b'"event": ' + json.dumps(kind).encode()
+
+
+def _lock(key: tuple) -> threading.Lock:
+    """One per log, so a first read of a large event log does not hold up
+    whoever wants the messages."""
+    with _LOCK:
+        return _LOCKS.setdefault(key, threading.Lock())
 
 
 def tail(path, without: str | None = None) -> tuple[list[dict], tuple]:
@@ -50,11 +58,11 @@ def tail(path, without: str | None = None) -> tuple[list[dict], tuple]:
     try:
         st = path.stat()
     except OSError:
-        with _LOCK:
+        with _lock(key):
             _TAILS.pop(key, None)
         return [], ()
     skip = _marker(without) if without else None
-    with _LOCK:
+    with _lock(key):
         t = _TAILS.get(key)
         if t is None or t["ino"] != (st.st_dev, st.st_ino) or st.st_size < t["offset"]:
             t = _TAILS[key] = _fresh((st.st_dev, st.st_ino))
@@ -103,9 +111,9 @@ def _fresh(ino) -> dict:
 
 def forget(path=None) -> None:
     """Drop what is remembered of `path` (or of every log)."""
-    with _LOCK:
-        for key in [k for k in _TAILS if path is None or k[0] == str(path)]:
-            del _TAILS[key]
+    for key in [k for k in list(_TAILS) if path is None or k[0] == str(path)]:
+        with _lock(key):
+            _TAILS.pop(key, None)
 
 
 def newest(path, block: int = 1 << 20, contains: bytes | None = None):

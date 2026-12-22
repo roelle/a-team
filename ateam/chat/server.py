@@ -16,6 +16,7 @@ Reads go through ateam.record, changes through ateam.actions; nothing
 here parses or writes the team's files itself.
 """
 import argparse
+import gzip
 import ipaddress
 import json
 import mimetypes
@@ -138,6 +139,7 @@ class App:
         self.argv: list[str] = []        # main's arguments, for a restart in place
         self.reexec = self._reexec
         self._usage_cache: dict = {}
+        self._usage_locks: dict[str, threading.Lock] = {}
         self._states: dict[tuple, Shared] = {}
         self._states_lock = threading.Lock()
         self.refresh()
@@ -175,20 +177,33 @@ class App:
                         "supervisor": bool(rec.supervisor()), "stopped": rec.stopped()})
         return out
 
-    def state(self, team: str) -> dict:
+    def warm(self) -> None:
+        """Read every team's logs before anyone asks: after a restart, the
+        first page to open waited for all of it."""
+        for name in list(self._teams):
+            try:
+                self.state(name)
+            except Exception:
+                traceback.print_exc()
+
+    def state(self, team: str, quick: bool = False) -> dict:
         """Everything a page needs to draw the team. Every open tab asks
         again whenever the record changes, so those asking together share
         one answer (Shared); it is the same for everyone who is the same
-        person."""
-        with self._states_lock:
-            shared = self._states.setdefault((team, self.person), Shared())
-        return shared.get(lambda: self._state(team))
+        person.
 
-    def _state(self, team: str) -> dict:
+        `quick` is what chat needs to draw a conversation, without what is
+        worked out from the tasks and the event log ("partial": true): a
+        page opens with it and asks for the rest once it is drawn."""
+        with self._states_lock:
+            shared = self._states.setdefault((team, self.person, quick), Shared())
+        return shared.get(lambda: self._state(team, quick))
+
+    def _state(self, team: str, quick: bool = False) -> dict:
         t = self.team(team)
         rec = Record(t.dir)
-        presence = rec.presence()
-        load = rec.load() if hasattr(rec, "load") else {}
+        presence = {} if quick else rec.presence()
+        load = {} if quick else rec.load()
         models = rec.models()
         agents = []
         for a in rec.roster().get("agents", []):
@@ -200,20 +215,21 @@ class App:
         sup = rec.supervisor()
         handles = self.my_handles(rec)
         news = self.news(rec, handles)
-        return {"team": team, "author": self.author, "member": bool(self.person),
+        return {"team": team, "partial": quick, "author": self.author, "member": bool(self.person),
                 "operator": rec.operator(), "operator_author": self.owner,
                 "operator_leading_only": rec.operator_leading_only(),
                 "mentions_of_user": news["mentions"], "latest": news["latest"],
                 "thread_latest": news["threads"],
                 "my_handles": sorted(handles),
-                "needs_you": rec.needs_you(),
+                "needs_you": [] if quick else rec.needs_you(),
                 "agents": agents, "channels": rec.channels(),
                 "people": [{k: p[k] for k in ("id", "name", "handles", "about")}
                            for p in roster_lib.people(rec.roster())],
-                "conversations": rec.conversations(), "tasks": self.tasks(team)[:300],
+                "conversations": rec.conversations(),
+                "tasks": [] if quick else self.tasks(team)[:300],
                 "supervisor": sup, "stopped": rec.stopped(),
                 "reply_counts": rec.reply_counts(), "avatars": rec.avatars(),
-                "task_levels": self.tree(t.dir).get("levels") or [],
+                "task_levels": [] if quick else self.tree(t.dir).get("levels") or [],
                 "app_version": _app_version(),
                 "installed_version": _installed_version(),
                 "server_tz": time.strftime("%Z")}
@@ -292,7 +308,8 @@ class App:
 
     def tree(self, team_dir) -> dict:
         """Record.task_tree, recomputed only when a turn or the task log changed."""
-        return self._cached(team_dir, "tree", lambda: Record(team_dir).task_tree(),
+        return self._cached(team_dir, "tree",
+                            lambda: Record(team_dir).task_tree(self.usage(team_dir)),
                             {"levels": [], "nodes": {}})
 
     def usage(self, team_dir) -> dict:
@@ -302,17 +319,20 @@ class App:
     def _cached(self, team_dir, what, compute, empty):
         # Not the event log's size: that changes with every tool call, and
         # working these out again for each one was most of a refresh.
-        key = (what, Record(team_dir).tasks_signature())
         slot = f"{team_dir}|{what}"
-        hit = self._usage_cache.get(slot)
-        if hit and hit[0] == key:
-            return hit[1]
-        try:
-            value = compute()
-        except Exception:
-            value = empty
-        self._usage_cache[slot] = (key, value)
-        return value
+        # One at a time: the board asks for the state and the tasks together,
+        # and both worked these out.
+        with self._usage_locks.setdefault(slot, threading.Lock()):
+            key = (what, Record(team_dir).tasks_signature())
+            hit = self._usage_cache.get(slot)
+            if hit and hit[0] == key:
+                return hit[1]
+            try:
+                value = compute()
+            except Exception:
+                value = empty
+            self._usage_cache[slot] = (key, value)
+            return value
 
     def tasks(self, team: str) -> list[dict]:
         t = self.team(team)
@@ -779,6 +799,10 @@ def mentions_me(m: dict, handles: set[str], said=None, leading_only: bool = Fals
     return "user" in (m.get("mentions") or []) and not (said and said.search(text))
 
 
+#: Answers longer than this many bytes are compressed.
+GZIP_OVER = 16_000
+
+
 class Handler(BaseHTTPRequestHandler):
     app: App = None                  # set by serve()
     server_version = "a-team"
@@ -813,7 +837,12 @@ class Handler(BaseHTTPRequestHandler):
                                              "Content-Disposition": "inline"})
 
     def _json(self, obj, status: int = 200):
-        self._send(status, json.dumps(obj, default=str).encode(), "application/json")
+        body, extra = json.dumps(obj, default=str).encode(), {}
+        # The page is often on another machine, over a tunnel or a VPN, and
+        # a large team's tasks are megabytes of text.
+        if len(body) > GZIP_OVER and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            body, extra = gzip.compress(body, 1), {"Content-Encoding": "gzip"}
+        self._send(status, body, "application/json", extra)
 
     def _local(self) -> bool:
         """Is the Host header one this server answers to?
@@ -903,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"teams": self.app.teams()})
             team = q.get("team", "")
             if path == "/api/state":
-                return self._json(self.app.state(team))
+                return self._json(self.app.state(team, quick=bool(q.get("quick"))))
             if path == "/api/messages":
                 return self._json(self.app.messages(team, q))
             if path == "/api/artifact":
@@ -1036,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _stop(signum, frame):
-    raise KeyboardInterrupt
+    raise SystemExit(0)
 
 
 def start_teams(app: App) -> list[str]:
@@ -1266,14 +1295,16 @@ def main(argv=None) -> int:
                      f"set ATEAM_TOKEN to choose one")
     else:
         where = None
+    # As PID 1 in a container, Python ignores SIGTERM unless told otherwise.
+    # Before the URL is printed: whoever waits for that may stop it next.
+    signal.signal(signal.SIGTERM, _stop)
     print(f"a-team: {len(app.refresh())} team(s) ({names})\n"
           f"open  {url if where is None else f'{base} with ?token= {where}'}", flush=True)
     if not is_loopback(a.host):
         print(f"a-team: listening on {a.host}, beyond this machine, over plain "
               f"HTTP. Anyone who can reach it and has that URL can post as "
               f"{a.author} to agents with shells.", file=sys.stderr, flush=True)
-    # As PID 1 in a container, Python ignores SIGTERM unless told otherwise.
-    signal.signal(signal.SIGTERM, _stop)
+    threading.Thread(target=app.warm, daemon=True).start()
     if a.start_teams:
         for line in start_teams(app):
             print(f"a-team: {line}", flush=True)
