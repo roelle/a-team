@@ -439,6 +439,15 @@ class Runner(ABC):
         except Exception as e:      # never the reason a turn fails
             print(f"    quota not recorded: {type(e).__name__}: {e}", flush=True)
 
+    def read_quota(self):
+        """Ask the runtime how much quota is left: what it prints, for
+        quota.parse, or None if it cannot be asked. No model call."""
+        return None
+
+    def ran_on(self, agent: str) -> str | None:
+        """The model `agent`'s last turn was sent to."""
+        return getattr(self, "_ran_on", {}).get(agent)
+
     @classmethod
     def model_id(cls, model: str | None, effort: str | None = None) -> str | None:
         """The identifier this runtime is given for (model, effort)."""
@@ -473,7 +482,9 @@ class Runner(ABC):
     # for "fallback_cooldown" seconds (COOLDOWN_S unless set), team-wide,
     # and every agent on it runs on the first of its fallbacks that is not
     # cooling and that this runner offers, until it is over. With none named,
-    # nothing changes: the same model, retried with backoff.
+    # nothing changes: the same model, retried with backoff. A refusal that
+    # says when the limit resets is believed over the fixed time; one that
+    # empties a pool of models passes over the whole pool (ateam.pools).
 
     def _roster_setting(self, agent: str, key: str):
         from . import roster as roster_lib
@@ -494,27 +505,44 @@ class Runner(ABC):
         then the first of the agent's fallbacks that is neither."""
         if not model or not self.team_dir:
             return model
-        from . import quota
-        if not quota.cooling(self.team_dir, model) \
-                and model_available(model, team_dir=self.team_dir) is not False:
+        from . import pools, quota
+        first = not pools.config(self.team_dir) or pools.is_priority(
+            self.team_dir, agent, (getattr(self, "turn_meta", {}).get(agent) or {}).get("trigger"))
+
+        def free(m: str, priority: bool = True) -> bool:
+            return (not quota.cooling(self.team_dir, m)
+                    and not pools.blocked(self.team_dir, m, priority)
+                    and model_available(m, team_dir=self.team_dir) is not False)
+        if free(model, first):
             return model
-        for alt in self.fallback_models(agent):
-            if alt != model and not quota.cooling(self.team_dir, alt) \
-                    and model_available(alt, team_dir=self.team_dir) is not False:
+        others = [m for m in self.fallback_models(agent) if m != model]
+        for alt in others:
+            if free(alt, first):
                 return alt
-        return model
+        # Nowhere else to go: a pool's reserve is better used than a turn lost.
+        return next((m for m in [model, *others] if not first and free(m)), model)
 
     def cool_down(self, agent: str, error: str) -> bool:
         """`agent`'s turn was refused for capacity: cool the model it ran on,
         if it has somewhere to fall back to. True if its next attempt runs on
         another model."""
         ran = getattr(self, "_ran_on", {}).get(agent)
-        if not ran or not self.fallback_models(agent) or not is_capacity(error):
+        if not ran or not self.team_dir:
             return False
-        from . import quota
-        secs = self._roster_setting(agent, "fallback_cooldown")
-        secs = secs if isinstance(secs, (int, float)) and not isinstance(secs, bool) else COOLDOWN_S
-        quota.cool(self.team_dir, ran, secs, error)
+        from . import pools, quota
+        # Its pool is marked out whether or not there is a fallback: how often
+        # it runs out is on the record either way.
+        out_until = pools.refused(self.team_dir, ran, error)
+        if not self.fallback_models(agent) or not (out_until or is_capacity(error)):
+            return False
+        if out_until:
+            secs = out_until - time.time()
+        else:
+            secs = self._roster_setting(agent, "fallback_cooldown")
+            secs = secs if isinstance(secs, (int, float)) and not isinstance(secs, bool) else COOLDOWN_S
+            resets = pools.reset_in(error)
+            quota.cool(self.team_dir, ran, resets - time.time() if resets else secs, error)
+            secs = resets - time.time() if resets else secs
         nxt = self._past_cooldowns(agent, ran)
         if nxt == ran:
             return False
@@ -522,7 +550,7 @@ class Runner(ABC):
               f"for the next {secs / 60:g} min", flush=True)
         try:
             self.observer.record_event("model_fallback", agent=agent, model=ran,
-                                       to=nxt, seconds=secs, error=error[:300])
+                                       to=nxt, seconds=round(secs, 1), error=error[:300])
         except Exception:
             pass
         return True

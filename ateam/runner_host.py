@@ -123,6 +123,8 @@ Each gets JSON on stdin and a fresh environment like start's:
       "archive":     ["host", "archive"],        # {"conversation", "agent"}: retired
       "mark_read":   ["host", "mark-read"],      # {"conversation", "agent"}: after a
                                                  # turn that did not message the operator
+      "quota":       ["host", "quota"],          # nothing in; what is left, as
+                                                 # ateam.quota.parse reads it
       "judge":       ["host", "judge"]           # {"prompt", "model"} in; text out
     }
 
@@ -153,7 +155,7 @@ PRIMER = ("This session was created by the team supervisor. Nothing is "
           "being asked of you yet; your brief and first task follow.")
 
 
-VERBS = ("list_models", "title", "archive", "mark_read", "judge", "activity")
+VERBS = ("list_models", "title", "archive", "mark_read", "judge", "activity", "quota")
 
 
 def run_verb(argv: list[str], payload: dict | None, timeout: float = 120, env=None) -> str:
@@ -280,6 +282,13 @@ class HostRunner(Runner):
                 self.observer.record_event("host_verb", verb=name, agent=agent, error=str(e)[:300])
             except Exception:
                 pass
+            return None
+
+    def read_quota(self):
+        out = self.verb("quota", None)
+        try:
+            return json.loads(out) if out else None
+        except ValueError:
             return None
 
     def model_for(self, agent: str) -> str:

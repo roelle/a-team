@@ -368,6 +368,10 @@ def main(argv=None) -> int:
     c.add_argument("--reason", default="")
     sub.add_parser("list", help="every agent's model and where it comes from")
     sub.add_parser("available", help="the models the configured runner can run")
+    pl = sub.add_parser("pools", help="models that share a quota: what is left, how often each ran out")
+    pl.add_argument("--days", type=int, default=14)
+    pl.add_argument("--refresh", action="store_true", help="ask the runtime what is left first")
+    pl.add_argument("--json", action="store_true")
     u = sub.add_parser("usage", help="tokens per model over the last week")
     u.add_argument("--days", type=float, default=7)
     a = ap.parse_args(argv)
@@ -411,6 +415,16 @@ def main(argv=None) -> int:
             for agent, row in overrides(td).items():
                 if row.get("until"):
                     print(f"  ({agent} override expires {row['until']})")
+        elif a.command == "pools":
+            from . import pools, quota
+            from . import runner as runner_lib
+            if a.refresh:
+                got = quota.poll(td, runner_lib.load(*runner_lib.team_runner(td)[:2]))
+                print("the runtime did not say what is left" if got is None
+                      else f"read {got} limits", file=sys.stderr)
+                pools.tick(td)
+            st = pools.status(td, days=a.days)
+            print(json.dumps(st, indent=2) if a.json else "\n".join(pools.lines(st)))
         elif a.command == "usage":
             limits = allowances(td)
             used = usage(td, a.days)

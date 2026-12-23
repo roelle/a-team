@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.59.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.60.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.59.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.60.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -889,7 +889,8 @@ carries the agent's brief, because ACP has no system prompt.
   the tool (`supports_capability_scoping` is false). Commands run as the
   supervisor's user (`supports_containment` is false); run the team in a
   container. Tokens and cost are recorded when the harness reports them
-  (OpenCode does); account limits are not reported over ACP.
+  (OpenCode does); account limits are not reported over ACP, except that
+  with `agy acp` the agy CLI is asked beside it (see `model_pools`).
 - **Model fallback works.** A 429 from the harness moves the agent to the
   next of its `fallback_models`, as on the Claude and Codex runners.
 - **A long conversation can be handed over.** Every step of a turn re-reads
@@ -1013,6 +1014,7 @@ configured is skipped:
 | `title` | a conversation is registered (`"title_format"`, default `{agent} ({team})`) | `{conversation, agent, title}` | |
 | `archive` | a conversation is retired | `{conversation, agent}` | |
 | `mark_read` | a turn ended without a message or @mention to the operator | `{conversation, agent}` | |
+| `quota` | the supervisor, every few minutes, on a team with `model_pools` | nothing | what is left: `{"limits": [...]}`, see "Models that share a quota" |
 | `judge` | recall, trigger and prediction judging with `"judge_via": "runner"` | `{prompt, model}` | the model's answer |
 
 A host that reads a hooks file gets one per agent from
@@ -2326,6 +2328,7 @@ python -m ateam.models set '*' gemini-3.8-flash --until 2026-10-24T00:00:00Z
 python -m ateam.models clear qa
 python -m ateam.models list      # each agent's model, and whether it is the roster's or an override
 python -m ateam.models usage     # tokens per model over the last week
+python -m ateam.models pools     # models that share a quota: what is left, how often each ran out
 ```
 
 A named agent's override beats `*`, and `--until` puts it back by itself.
@@ -2348,9 +2351,10 @@ rate-limit events (a subscription's five-hour and weekly limits, including
 the Opus-only and Sonnet-only weekly ones); the Codex runner records the
 app-server's account limits (two windows) and its credit balance; the ACP
 runner records tokens and cost as the harness reports them, and no limits,
-since ACP has no way to report them. The agy
-CLI and the Gemini SDK runner report nothing, so for them only cost is
-filled, where the model is in the pricing table in `ateam/config.py`; on a
+since ACP has no way to report them. The agy CLI shows nothing during
+turns but can be asked (`agy usage --json`), which the supervisor does on a
+team with model pools (below). The Gemini SDK runner reports nothing. Where
+nothing is known only cost is filled, where the model is in the pricing table in `ateam/config.py`; on a
 subscription that is what the tokens would cost on the API, not what is
 billed. Limits live in `quota.json` in the team directory, and one whose
 reset time has passed is dropped. `Record.models()` gives each agent a
@@ -2409,6 +2413,59 @@ override is within 12 hours of expiring, and once when it has expired. The
 roster's `"models": {"allowed": [...], "judge_only": [...]}` bounds an
 override: anything outside `allowed` is refused, and a `judge_only` model is
 for judging recall, triggers and predictions, never an agent.
+
+### Models that share a quota
+
+`"model_pools"` says which models share one quota. When a turn on any of
+them is refused because the quota is used up, every agent on that pool moves
+to its fallbacks at once, rather than finding out one model and ten minutes
+at a time, and returns when the quota does. The app's Admin page edits all of
+this, and it applies from each agent's next turn, with no restart:
+
+```json
+{"model_pools": {
+   "preferred": {"models": ["gpt-6-astra*"], "window": "20h", "reserve": 0.25},
+   "neon":      {"models": ["gemini-4-neon*"]}},
+ "fallback_models": ["gemini-4-neon", "gemini-3.8-flash"],
+ "pool_priority": {"user": true, "tasks": ["P0", "P1"], "agents": ["manager"]}}
+```
+
+- **`models`** are names with `*` and `?`, so a new release joins its pool by
+  its name. A model may be in several pools; one in none works as before.
+  `python -m ateam.models pools` lists the offered models no pool names.
+- **Out, and back.** A pool is out when a reading shows nothing left, or a
+  refusal says a quota or usage limit is used up (not "rate limit", and not
+  one that names a wait under ten minutes: those cool the one model, as
+  above). It is back at the reset time the reading or the refusal gave. With
+  neither, as a rolling window may give none, one turn tries it again after
+  10 minutes, then 20, 40, and at most 60, and no later than `window` after
+  it ran out. If your runtime says it in other words, add them as
+  `"out_patterns": ["regular expression"]`.
+- **`reserve`** keeps the last of a pool for priority work: with that share
+  left or less, other turns run on the fallbacks. It needs a reading. A turn
+  is priority when your message is in it, when it is about a P0 or P1 task or
+  its agent owns one in progress, or when the agent is listed;
+  `pool_priority` changes each. If the fallbacks have no room either, the
+  reserve is used.
+- **Readings** come from the turns (Claude, Codex) or from asking: the agy CLI
+  with `agy usage --json`, a host with its `quota` verb, or any command the
+  roster names, `"quota": {"command": ["my-usage", "--json"], "every": 300}`.
+  It prints `{"limits": [{"window": "daily", "remaining": 0.4, "resets_at":
+  "...", "models": ["gpt-6-*"]}]}` or what agy prints. The supervisor asks
+  every five minutes while turns run and hourly otherwise. If a pool's
+  limits cannot be told from its models, name them: `"limits": ["3p-5h"]`.
+- **The record.** `pools.jsonl` has a row each time a pool runs out, comes
+  back, or its window resets with quota unused. `models pools` and the Admin
+  page show on how many of the last 14 days each ran out, for how long, and
+  how much was left over at its resets. It counts from when the pool was
+  named, on this team only.
+- A used-up pool no longer stops the team as an account out of quota does,
+  while the agent has a fallback with room. With none, it does as before.
+
+An agent that changes model mid-conversation pays once to have the new model
+read the conversation, since the provider's cache is per model; that is why
+an agent goes back only at a reset and not by load. The SDK runner's
+sessions do not switch.
 
 With no `fallback_models` nothing changes: the same model, retried with
 backoff. The Claude and Codex runners switch inside their retry, so no
@@ -2816,7 +2873,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.59.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.60.0"
 python -m ateam.supervisor --version
 ```
 

@@ -1177,6 +1177,56 @@ class Supervisor:
             except Exception:
                 pass
 
+    #: Between readings while nothing has run: others may draw on the pool.
+    IDLE_QUOTA_S = 3600.0
+
+    def _watch_pools(self) -> None:
+        """Keep the team's model pools (ateam.pools) up to date: ask the
+        runtime what is left, off the loop, every few minutes while turns run
+        and hourly while none do, and note what ran out or came back. Nothing
+        is asked or written on a team that has named no pools and no usage
+        command."""
+        from . import pools, quota
+        now = time.monotonic()
+        if now - getattr(self, "_pools_looked_at", float("-inf")) < 10:
+            return
+        self._pools_looked_at = now
+        try:
+            argv, every = quota.command(self.team_dir)
+            watched = pools.config(self.team_dir)
+            if not argv and not watched:
+                return
+            worked = self.inflight or getattr(self, "_turns_since_quota", True)
+            asked = getattr(self, "_quota_future", None)
+            if (asked is None or asked.done()) and now - getattr(self, "_quota_asked_at", float("-inf")) \
+                    >= (every if worked else max(every, self.IDLE_QUOTA_S)):
+                self._quota_asked_at, self._turns_since_quota = now, False
+                self._quota_future = self._background(quota.poll, self.team_dir, self.runner)
+            for row in pools.tick(self.team_dir):
+                if row["event"] == "out":
+                    self._log(f"[supervisor] the {row['pool']} pool is used up; agents on it run on "
+                              f"their fallbacks until {row.get('until')}")
+                elif row["event"] == "back":
+                    self._log(f"[supervisor] the {row['pool']} pool is back ({row['how']}); agents "
+                              f"return to it at their next turn")
+        except Exception as e:
+            self._log(f"[supervisor] model pools not checked: {type(e).__name__}: {e}")
+
+    def _pool_turn(self, agent: str, reply: str, failed: bool, seconds: float) -> bool:
+        """What a finished turn says about its model's pool. True if it was
+        refused because the pool is used up and the agent's next turn has
+        another model to run on."""
+        from . import pools
+        self._turns_since_quota = True
+        try:
+            model = self.runner.ran_on(agent)
+            if not failed:
+                pools.ran(self.team_dir, model, started=time.time() - seconds)
+                return False
+            return pools.says_out_for(self.team_dir, model, reply) and self.runner.cool_down(agent, reply)
+        except Exception:
+            return False                # a runner of someone's own, without these
+
     def _channel_digests(self, force: bool = False) -> int:
         """Send each channel member on a digest (channels.set_digest) its digest
         once its period has passed since the last; quiet, so it is read at the
@@ -2409,7 +2459,10 @@ class Supervisor:
         except Exception:
             pass
 
-        if failed and self._budget_exhausted(reply):
+        moved = self._pool_turn(agent, reply, failed, dur)
+        # One pool used up is not the account used up while the agent has
+        # another to run on.
+        if failed and not moved and self._budget_exhausted(reply):
             try:
                 self.observer.record_failure(agent, cid, reply, duration_s=dur,
                                              hop=turn["hop"], trigger=turn["trigger"])
@@ -2422,7 +2475,7 @@ class Supervisor:
             self._fail_streak[agent] = self._fail_streak.get(agent, 0) + 1
             # A timeout is an agent that was working too long, not a broken
             # conversation: two slow turns retired a working agent's context.
-            if runner_lib.is_retryable(reply) or "timed out" in reply.lower():
+            if moved or runner_lib.is_retryable(reply) or "timed out" in reply.lower():
                 self._hard_streak.pop(agent, None)
             else:
                 self._hard_streak[agent] = self._hard_streak.get(agent, 0) + 1
@@ -2435,7 +2488,9 @@ class Supervisor:
                         config.WAKE_BACKOFF_MAX_S)
             # Out of room on its model, with a fallback named: the next
             # turn runs on another model, so there is nothing to wait out.
-            if runner_lib.is_capacity(reply):
+            if moved:
+                delay = config.WAKE_BACKOFF_BASE_S
+            elif runner_lib.is_capacity(reply):
                 try:
                     if self.runner.cool_down(agent, reply):
                         delay = config.WAKE_BACKOFF_BASE_S
@@ -2929,6 +2984,7 @@ class Supervisor:
             self._heartbeat()
             self._apply_model_changes()
             self._model_allowance_alerts()
+            self._watch_pools()
             self._channel_digests()
             self._notify_people()
             self._sweep_due_tasks()

@@ -561,6 +561,7 @@ class App:
                 "fields": list(actions.AGENT_FIELDS),
                 "memory_model": roster.get("memory_model"),
                 "judge": actions.judge_model(t.dir),
+                "pools": actions.model_pools(t.dir), "model_pools": roster.get("model_pools") or {},
                 "avatars": actions.avatars(t.dir),
                 "norms": actions.norms(t.dir),
                 "quiet_mail": rec.quiet_mail() if hasattr(rec, "quiet_mail") else None,
@@ -573,6 +574,14 @@ class App:
     def judge(self, team: str, body: dict) -> dict:
         """The model that judges memory recall and triggers; empty for the default."""
         return actions.set_judge_model(self.team(team).dir, body.get("model") or "")
+
+    def pools(self, team: str, body: dict) -> dict:
+        """The team's model pools, fallback order and priority work."""
+        for k, kind in (("pools", dict), ("fallback_models", list), ("priority", dict)):
+            if body.get(k) is not None and not isinstance(body[k], kind):
+                raise actions.OperatorError(f"{k} is a JSON {'list' if kind is list else 'object'}")
+        return actions.set_pools(self.team(team).dir, body.get("pools"), body.get("fallback_models"),
+                                 body.get("priority"))
 
     def operator(self, team: str, body: dict) -> dict:
         """Who the team works for: the name shown on what you post, and
@@ -1011,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
                      "/api/clear_waiting": self.app.clear_waiting,
                      "/api/message": self.app.message, "/api/operator": self.app.operator,
                      "/api/person": self.app.person_admin,
-                     "/api/judge": self.app.judge,
+                     "/api/judge": self.app.judge, "/api/pools": self.app.pools,
                      "/api/feedback": self.app.feedback}
             if path == "/api/new_team":
                 return self._json(self.app.new_team(body))

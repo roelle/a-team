@@ -974,16 +974,19 @@ class Record:
         what is known of the model's quota (ateam.quota.for_model), with
         "low" when under the roster's "quota_low" (0.2 unless set) left."""
         from . import models as models_lib
+        from . import pools as pools_lib
         from . import quota as quota_lib
         from . import runner as runner_lib
         out = {}
         doc = self.roster()
+        pooled = pools_lib.config(self.team_dir)
         threshold = doc.get("quota_low", quota_lib.LOW)
         for a in doc.get("agents", []):
             m, e, src = models_lib.resolve(self.team_dir, a["name"], a.get("model"), a.get("effort"))
             q = quota_lib.for_model(self.team_dir, m)
             if q:
                 q["low"] = quota_lib.low(q, threshold)
+                q["pools"] = pools_lib.of(pooled, m)
             # available: False means the configured runner will refuse it,
             # None that it cannot say (or that the runner's default is used).
             out[a["name"]] = {"model": m, "effort": e, "source": src,

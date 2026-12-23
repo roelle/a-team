@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.59.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.60.0"
 a-team
 ```
 
@@ -135,6 +135,12 @@ The **Admin** page has four tabs:
   through the agy CLI) and used from the next judgement, with no restart.
   Empty goes back to the default. A roster's `models.allowed` bounds it, with
   its `judge_only` models allowed too. Off when the team has no recall.
+  **Model pools** are groups of models that share one quota: each with what
+  is left, when it resets, and on how many of the last 14 days it ran out.
+  Under them are the fallbacks, in order, that agents move to when a pool is
+  used up, and what counts as priority work, which gets the last of a pool
+  that keeps some. Saved in the roster and used from each agent's next turn.
+  See "Models that share a quota" in the README.
 - **Norms**: edit `NORMS.md`. Agents read it when a conversation starts.
   **Lessons in common** lists lessons three or more agents learned
   separately, as candidates for a norm. **Draft** puts one in the editor for

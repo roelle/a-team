@@ -45,6 +45,33 @@
       <button class="btn">Save</button>
     </form>
     <div id="judge-note" class="sub"></div>
+    <h3>Model pools</h3>
+    <p class="sub">Models that share one quota. When a pool runs out, agents on it move to the first
+      fallback that still has room, and return when the quota does. Name models with <code>*</code>
+      (<code>gpt-6-*</code>) and a new release joins by itself. Changes apply at each agent's next turn.</p>
+    <table class="grid">
+      <thead><tr><th>Pool</th><th title="Model names, * for any text, comma-separated">Models</th>
+        <th title="How long the quota's window is, such as 20h or 7d">Window</th>
+        <th title="With this much left or less, only priority work runs on the pool">Keep for priority</th>
+        <th>Left</th><th>Ran out</th><th></th></tr></thead>
+      <tbody id="pools"></tbody>
+    </table>
+    <form id="add-pool" class="row-form">
+      <input name="name" placeholder="pool, e.g. preferred" required>
+      <input name="models" placeholder="models, e.g. gpt-6-astra*, claude-opus-*" class="wide" required>
+      <input name="window" placeholder="window, e.g. 20h" size="14">
+      <button class="btn">Add</button>
+    </form>
+    <div id="pools-note" class="sub"></div>
+    <form id="pool-rules" class="row-form">
+      <label class="inline wide">Fallbacks, in order <input name="fallback" class="wide" placeholder="gemini-4-neon, gemini-3.8-flash"></label>
+      <span class="inline">Priority work:</span>
+      <label class="inline"><input type="checkbox" name="user"> your messages</label>
+      <label class="inline">tasks <select name="tasks"><option value="">none</option><option value="0">P0</option>
+        <option value="1">P0 and P1</option><option value="2">P0 to P2</option></select></label>
+      <label class="inline">agents <input name="agents" placeholder="none" size="14"></label>
+      <button class="btn">Save</button>
+    </form>
     <h3>Channel mail</h3>
     <div id="quiet" class="sub"></div>
     <h3>You</h3>

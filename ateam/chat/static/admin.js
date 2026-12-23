@@ -128,6 +128,82 @@ $("#judge-form").onsubmit = async (e) => {
   } catch (err) { toast(err.message, true); }
 };
 
+// Models that share a quota (ateam.pools): the roster's, with what is known of each.
+const when = (iso) => (iso ? fmtTime(Date.parse(iso) / 1000, iso, "short") : "");
+const listOf = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
+function poolLeft(p) {
+  if (p.out) return `<strong>used up</strong> <span class="sub">${p.reset_known ? "back" : "tried again"} ${esc(when(p.until))}</span>`;
+  if (p.remaining == null) return `<span class="sub">not known</span>`;
+  return `${Math.round(p.remaining * 100)}%${p.resets_at ? ` <span class="sub">resets ${esc(when(p.resets_at))}</span>` : ""}`;
+}
+function poolRecord(p) {
+  const s = p.stats; if (!s) return `<span class="sub">no record yet</span>`;
+  const tip = `${s.times_out} times, ${(s.out_s / 3600).toFixed(1)} hours in all`;
+  return `<span title="${esc(tip)}">${s.days_out} of ${s.days} days</span>`
+    + (s.resets ? ` <span class="sub" title="Average left when its window reset, over ${s.resets} resets">${Math.round(s.unused * 100)}% unused</span>` : "");
+}
+function renderPools() {
+  const st = S.admin.pools || { pools: [], unpooled: [], fallback_models: [], priority: {} };
+  $("#pools").innerHTML = st.pools.map((p) => `<tr data-name="${esc(p.name)}">
+    <td class="name">${esc(p.name)}</td>
+    <td data-label="Models" title="${esc(p.offered.length ? `Offered now: ${p.offered.join(", ")}` : "")}"><input type="text" data-f="models" value="${esc(p.models.join(", "))}"></td>
+    <td data-label="Window"><input type="text" data-f="window" value="${esc(p.window ?? "")}" placeholder="not set" size="6"></td>
+    <td data-label="Keep for priority"><input type="text" data-f="reserve" value="${p.reserve ? Math.round(p.reserve * 100) + "%" : ""}" placeholder="none" size="6"></td>
+    <td data-label="Left">${poolLeft(p)}</td><td data-label="Ran out">${poolRecord(p)}</td>
+    <td class="row-actions"><button class="btn small hidden" data-act="save">Save</button>
+      <button class="btn small ghost" data-act="remove">Remove</button></td></tr>`).join("")
+    || `<tr><td colspan="7" class="sub">None: a model that refuses is passed over by itself, for ten minutes.</td></tr>`;
+  const notes = [st.error && `Not read: ${st.error}.`,
+    st.unpooled.length && `Offered but in no pool: ${st.unpooled.join(", ")}.`,
+    st.pools.length && !st.fallback_models.length && "No fallbacks are named, so agents on an empty pool wait for it.",
+    st.pools.some((p) => p.reserve && p.remaining == null) && "Nothing says how much is left, so nothing is kept for priority work yet."];
+  $("#pools-note").textContent = notes.filter(Boolean).join(" ");
+  const form = $("#pool-rules"); const pr = st.priority || {};
+  $("[name=fallback]", form).value = st.fallback_models.join(", ");
+  $("[name=user]", form).checked = !!pr.user; $("[name=agents]", form).value = (pr.agents || []).join(", ");
+  $("[name=tasks]", form).value = (pr.tasks || []).length ? String(Math.min(2, Math.max(...pr.tasks.map((t) => +t.slice(1))))) : "";
+}
+// Saved whole, from the roster's own entries, so what the table does not show is kept.
+async function savePools(change, said) {
+  const pools = structuredClone(S.admin.model_pools || {});
+  try { change(pools); await api("/api/pools", { pools }); toast(said); await openTeam(); }
+  catch (err) { toast(err.message, true); }
+}
+$("#pools").addEventListener("input", (e) => {
+  const tr = e.target.closest("tr"); tr.classList.add("dirty"); tr.querySelector("[data-act=save]")?.classList.remove("hidden");
+});
+$("#pools").addEventListener("click", (e) => {
+  const btn = e.target.closest("button"); if (!btn) return;
+  const tr = btn.closest("tr"); const name = tr.dataset.name; const val = (f) => $(`[data-f=${f}]`, tr).value.trim();
+  if (btn.dataset.act === "remove") {
+    if (!confirm(`Remove the ${name} pool? Its models go back to being passed over one at a time. Its record is kept.`)) return;
+    return void savePools((p) => { delete p[name]; }, `${name} removed`);
+  }
+  savePools((p) => {
+    const old = p[name] && !Array.isArray(p[name]) && typeof p[name] === "object" ? p[name] : {};
+    const keep = val("reserve").replace("%", ""); const share = Number(keep) / 100;
+    if (keep && !(share >= 0 && share < 1)) throw new Error("Keep for priority is a percentage under 100");
+    p[name] = { ...old, models: listOf(val("models")), window: val("window") || undefined, reserve: share || undefined };
+  }, `${name} saved`);
+});
+$("#add-pool").onsubmit = async (e) => {
+  e.preventDefault(); const fd = new FormData(e.target); const name = String(fd.get("name")).trim();
+  await savePools((p) => {
+    if (p[name]) throw new Error(`There is a ${name} pool already`);
+    p[name] = { models: listOf(fd.get("models")), window: String(fd.get("window") || "").trim() || undefined };
+    e.target.reset();
+  }, `${name} added`);
+};
+$("#pool-rules").onsubmit = async (e) => {
+  e.preventDefault(); const fd = new FormData(e.target); const upto = fd.get("tasks");
+  try {
+    await api("/api/pools", { fallback_models: listOf(fd.get("fallback")),
+      priority: { user: fd.has("user"), agents: listOf(fd.get("agents")),
+                  tasks: upto === "" ? [] : Array.from({ length: +upto + 1 }, (_, i) => `P${i}`) } });
+    toast("saved"); await openTeam();
+  } catch (err) { toast(err.message, true); }
+};
+
 // The roster's people, and the a-chat links (the app's, not the team's).
 function renderPeople() {
   const rows = (S.admin.people || []).map((p) => `<tr data-name="${esc(p.name)}">
@@ -181,7 +257,7 @@ $("#add-person").onsubmit = async (e) => {
 };
 
 function renderAgents() {
-  renderQuiet(); renderMe(); renderJudge(); renderPeople();
+  renderQuiet(); renderMe(); renderJudge(); renderPools(); renderPeople();
   $("#me-pic").innerHTML = picHTML("user");
   $("#agents").innerHTML = S.admin.agents.map((a) => `<tr data-name="${esc(a.name)}">
     <td data-label="Picture">${picHTML(a.name)}</td>

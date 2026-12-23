@@ -98,6 +98,9 @@ class MixedRunner(Runner):
             # in a roster should not silently downgrade an agent's runtime.
             sub = load_runner(spec, (self.config.get("runners") or {}).get(spec))
             sub.observer = self.observer      # one accounting stream, not two
+            # ... and what the supervisor says of a turn is the turn's,
+            # whichever runner has it: its trigger is what makes it priority.
+            sub.turn_meta = self.turn_meta
             self._subs[spec] = sub
         return self._subs[spec]
 
@@ -106,6 +109,21 @@ class MixedRunner(Runner):
 
     def cool_down(self, agent: str, error: str) -> bool:
         return self._sub(agent).cool_down(agent, error)
+
+    def ran_on(self, agent: str) -> str | None:
+        return self._sub(agent).ran_on(agent)
+
+    def read_quota(self):
+        """Every runtime that can be asked, as one list of limits."""
+        from . import quota
+        found, asked = [], False
+        for spec in dict.fromkeys(self.runner_spec(a) for a in self._specs):
+            sub = self._sub(next(a for a in self._specs if self.runner_spec(a) == spec))
+            doc = sub.read_quota()
+            if doc is not None:
+                asked = True
+                found += quota.parse(doc, type(sub).list_models(sub.config) or [])
+        return found if asked else None
 
     def cancel(self, handle: dict) -> None:
         """Mixed runs each turn on its own thread and the sub-runner's wake, so

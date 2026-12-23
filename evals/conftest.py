@@ -114,3 +114,16 @@ def _app_models_stay_offline(request, monkeypatch):
         monkeypatch.setenv("ATEAM_MODEL_CHECK", "0")
         from ateam import runner
         runner._MODEL_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_left_behind():
+    """A seed script run in-process names its agent in the environment. Left
+    there, every later test in the run is inside an agent's session, where
+    the app will not start."""
+    before = os.environ.get("ATEAM_AGENT")
+    yield
+    if before is None:
+        os.environ.pop("ATEAM_AGENT", None)
+    else:
+        os.environ["ATEAM_AGENT"] = before

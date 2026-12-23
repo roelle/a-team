@@ -36,6 +36,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import quota
 from .runner import Runner, capacity_note, is_retryable
 
 PERMISSION_HINT = (
@@ -71,6 +72,7 @@ class AgyRunner(Runner):
         self.timeout = int(self.config.get("timeout", 900))
         self.extra_args = list(self.config.get("extra_args", []))
         self.persist = self.config.get("persist", True)
+        self._sent: dict[str, str] = {}
         if self.config.get("auto_approve"):
             self.extra_args.append("--dangerously-skip-permissions")
 
@@ -127,6 +129,11 @@ class AgyRunner(Runner):
                     out.append({"id": mid.strip(), "label": label.strip() or mid.strip()})
         return out or None
 
+    def read_quota(self):
+        """`agy usage --json`: each group of models' limits."""
+        exe = self.available()
+        return quota.run([exe, "usage", "--json"]) if exe else None
+
     def available(self) -> str | None:
         """Return the resolved binary path, or None if agy isn't installed."""
         return shutil.which(self.binary) or (
@@ -140,9 +147,11 @@ class AgyRunner(Runner):
         and its turns cannot be priced -- which matters most for exactly the
         agents worth putting on a different model.
         """
+        # What this turn was sent to: asked again after it, the answer can
+        # have changed under it (another agent's refusal, an override).
+        if agent in self._sent:
+            return self._sent[agent]
         spec = self._roster_spec(agent)
-        # Through the override, exactly as _run does: recording the roster's
-        # model logged turns run on an override as the model they did not use.
         model, effort = self.resolved_model(
             agent, spec.get("model") or self.config.get("model"),
             spec.get("effort") or self.config.get("effort"))
@@ -200,8 +209,9 @@ class AgyRunner(Runner):
         model, effort = self.resolved_model(
             agent, spec.get("model") or self.config.get("model"),
             spec.get("effort") or self.config.get("effort"))
+        self._sent[agent] = self.model_id(model, effort) or ""
         if model:
-            cmd += ["--model", self.model_id(model, effort)]
+            cmd += ["--model", self._sent[agent]]
         if conv_id:
             cmd[1:1] = ["--conversation", conv_id]
         cmd.extend(self.extra_args)

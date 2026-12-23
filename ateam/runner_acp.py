@@ -253,6 +253,14 @@ class AcpRunner(Runner):
 
     # --- the harness ----------------------------------------------------------------
 
+    def read_quota(self):
+        """ACP has no account limits in it, but agy's CLI can be asked beside it."""
+        exe = self._binary()
+        if not exe or os.path.basename(exe) != "agy":
+            return None
+        from . import quota
+        return quota.run([exe, "usage", "--json"], env={**os.environ, **self.extra_env})
+
     def _binary(self) -> str | None:
         if not self.command:
             return None

@@ -718,6 +718,52 @@ def set_judge_model(team_dir, model: str) -> dict:
     return judge_model(team_dir)
 
 
+def model_pools(team_dir, days: int = 14) -> dict:
+    """The team's model pools: what is left of each, and how often each ran
+    out over the last `days` (ateam.pools.status)."""
+    from . import pools as pools_lib
+    return pools_lib.status(team_dir, days=days)
+
+
+def set_pools(team_dir, pools_: dict | None = None, fallback_models: list | None = None,
+              priority: dict | None = None) -> dict:
+    """Change the team's model pools (ateam.pools), its order of fallbacks,
+    or what counts as priority work; what is None is left as it is. Agents
+    run by it from their next turn, with no restart. Returns pools.status."""
+    _guard()
+    from . import pools as pools_lib
+    path = _roster_path(team_dir)
+    doc = roster_lib.load(path)
+    if pools_ is not None:
+        try:
+            pools_lib.check(pools_)
+        except pools_lib.PoolError as e:
+            raise OperatorError(str(e)) from None
+        doc["model_pools"] = pools_
+        if not pools_:
+            doc.pop("model_pools")
+    if fallback_models is not None:
+        names = [str(m).strip() for m in fallback_models if str(m).strip()]
+        doc["fallback_models"] = names
+        if not names:
+            doc.pop("fallback_models")
+    if priority is not None:
+        agents = [str(a).strip() for a in priority.get("agents") or [] if str(a).strip()]
+        known = {a["name"] for a in doc.get("agents", [])}
+        if set(agents) - known:
+            raise OperatorError(f"no agent named {', '.join(sorted(set(agents) - known))} on the roster")
+        tasks_ = [str(t).strip().upper() for t in priority.get("tasks") or []]
+        if any(t not in ("P0", "P1", "P2", "P3", "P4") for t in tasks_):
+            raise OperatorError("task priorities are P0 (highest) to P4")
+        doc["pool_priority"] = {"user": bool(priority.get("user")), "tasks": tasks_, "agents": agents}
+    try:
+        roster_lib.normalize(doc, source=str(path))
+    except roster_lib.RosterError as e:
+        raise OperatorError(str(e)) from None
+    roster_lib.save(path, doc)
+    return pools_lib.status(team_dir)
+
+
 def set_person(team_dir, name: str, handles=None, about=None) -> dict:
     """Add someone to the roster's `people`, or change their handles or
     what agents are told about them; None leaves a field as it is."""

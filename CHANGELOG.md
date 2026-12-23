@@ -7,6 +7,36 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.60.0] - 2026-12-23
+
+### Added
+- **Model pools: models that share one quota.** `"model_pools"` in the
+  roster, or the Admin page, names groups of models by pattern
+  (`"gpt-6-*"`), any number of each. When a pool's quota is used up, every
+  agent on it moves to the first of its `fallback_models` with room, and
+  returns when the quota resets: at the time the reading or the refusal
+  gave, or by trying again at growing intervals on a rolling window that
+  gives none. `reserve` keeps the last share of a pool for priority work:
+  your messages, P0 and P1 tasks, and agents you list (`pool_priority`).
+- **How often each pool runs out, and what was left unused.**
+  `python -m ateam.models pools [--refresh]` and the Admin page show each
+  pool's quota left, when it resets, on how many of the last 14 days it ran
+  out, and the average left over when its window reset. Kept in
+  `pools.jsonl`.
+- **What is left can be asked for** on runtimes whose turns do not say: the
+  agy CLI (`agy usage --json`), a host's new `quota` verb, or any command
+  named in the roster's `"quota"`. Only on a team that sets pools or a
+  command.
+
+### Changed
+- A refusal that says when its limit resets cools the model until then
+  rather than for the fixed `fallback_cooldown`.
+- A used-up quota stops the whole team only when the agent has no fallback
+  in another pool with room. A team without `model_pools` is stopped as
+  before.
+- The agy runner records the model a turn was sent to, which could be wrong
+  when another agent's refusal changed the choice during the turn.
+
 ## [4.59.0] - 2026-12-22
 
 ### Changed
@@ -2733,7 +2763,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.59.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.60.0...HEAD
+[4.60.0]: https://github.com/roelle/a-team/compare/v4.59.0...v4.60.0
 [4.59.0]: https://github.com/roelle/a-team/compare/v4.58.0...v4.59.0
 [4.58.0]: https://github.com/roelle/a-team/compare/v4.57.0...v4.58.0
 [4.57.0]: https://github.com/roelle/a-team/compare/v4.56.1...v4.57.0
