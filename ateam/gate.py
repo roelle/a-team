@@ -48,7 +48,11 @@ HOLD_DIR = "gate"
 
 
 def validators(roster: dict) -> list[dict]:
-    raw = (roster or {}).get("validators") or []
+    # At the roster's top level, or under "policy" with the other rules a
+    # team sets: one put there used to be ignored without a word.
+    raw, under = [r if isinstance(r, list) else [] for r in (
+        (roster or {}).get("validators"), ((roster or {}).get("policy") or {}).get("validators"))]
+    raw = raw + under
     return [v for v in raw if isinstance(v, dict) and isinstance(v.get("command"), list)
             and v["command"]]
 

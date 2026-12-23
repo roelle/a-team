@@ -256,8 +256,9 @@ def _refused_path_in_command(cmd: str, refused: list[Path]) -> str | None:
     return None
 
 
-def _paths_in(args: dict) -> list[Path]:
-    cwd = str((args or {}).get("Cwd") or (args or {}).get("cwd") or "")
+def _paths_in(args: dict, cwd: str | None = None) -> list[Path]:
+    if cwd is None:
+        cwd = str((args or {}).get("Cwd") or (args or {}).get("cwd") or "")
     out = []
     for v in (args or {}).values():
         if not isinstance(v, str) or not v or len(v) > 4096 or "\n" in v:
@@ -272,6 +273,21 @@ def _paths_in(args: dict) -> list[Path]:
         except OSError:
             continue
     return out
+
+
+#: Arguments of a write that are not where it writes: the directory it runs
+#: in, and what it puts there. Read as paths, they refused every write under
+#: a write_roots narrower than the working directory.
+_NOT_A_TARGET = re.compile(r"^cwd$|content|text|string|_str$|^(old|new|patch|diff)$|"
+                           r"description|instruction|explanation", re.I)
+
+
+def _paths_written(args: dict) -> list[Path]:
+    """The paths a file tool that writes is given to write."""
+    args = args or {}
+    return _paths_in({k: v for k, v in args.items() if not _NOT_A_TARGET.search(str(k))
+                      or re.search(r"path|file|dir", str(k), re.I)},
+                     cwd=str(args.get("Cwd") or args.get("cwd") or ""))
 
 
 def other_workspaces(agent: str, roster: dict) -> dict[Path, str]:
@@ -358,8 +374,8 @@ def _written_by(cmd: str, cwd: str = "") -> list[Path]:
             dest = norm(args[0]) if args and args[0] != "-" else (Path(home) if not args else None)
             here = str(dest) if dest is not None else here
             continue
-        if prog in ("sh", "bash", "zsh") and "-c" in args:
-            i = args.index("-c")
+        i = next((i for i, a in enumerate(args) if re.fullmatch(r"-[a-z]*c", a)), None)
+        if prog in ("sh", "bash", "zsh") and i is not None:         # -c, and -lc
             if i + 1 < len(args):
                 out += _written_by(args[i + 1], here)
             continue
@@ -729,7 +745,7 @@ def check_tool_policy(agent: str, tool: str, args: dict | None,
             cwd = str(args.get("Cwd") or args.get("cwd") or "")
             written = _written_by(cmd, cwd) if cmd else []
         elif WRITE_TOOL.search(name) and FILE_TOOL.search(name):
-            written = _paths_in(args)
+            written = _paths_written(args)
 
     # The team directory is the record, and roster.json in it is every
     # permission on the team. No agent writes there, confined or not: the

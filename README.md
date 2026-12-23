@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.60.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.60.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -670,6 +670,8 @@ platform can:
                 "resolve_file_refs": true, "command": ["python3", "/srv/checks/style.py"]}]
 ```
 
+It goes at the roster's top level, or under `"policy"`.
+
 The call goes to the command as JSON on stdin (`agent`, `tool`, `args`,
 `cwd`, `team_dir`, and with `resolve_file_refs`, `files` holding the
 contents of the files it names).
@@ -868,6 +870,23 @@ carries the agent's brief, because ACP has no system prompt.
   `"models"` (offered without asking the harness) and `"timeout"` are
   optional. Only OpenCode has been run against it; the other presets are
   those harnesses' documented ACP commands, untested.
+- **Check a harness before you put a teammate on it:**
+
+  ```bash
+  python -m ateam.acp_check -- some-cli acp
+  python -m ateam.acp_check --model big --second-model small --env NAME=VALUE -- some-cli acp
+  ```
+
+  It runs the command as a teammate for four short turns, on a team of its
+  own in a temporary directory, and says what held: the team's tools
+  reached, outgoing mail held by a validator and corrected, writes and
+  commands outside `write_roots` refused, a cancelled turn and its command
+  stopped, the conversation kept in a new process and on a second model,
+  and tokens recorded. It spends those turns on the harness's sign-in.
+  `--env` is for the setting that makes the harness ask before each tool,
+  if it has one. OpenCode without a-team's plugin fails the two write checks
+  as it comes, and passes everything once its `edit` and `bash` permissions
+  are `ask`.
 - **The harness's own config is used as is:** providers, sign-ins,
   `AGENTS.md`. Keys come from the supervisor's environment, never the roster.
 - **Policy covers only what the harness asks about.** A permission request
@@ -883,7 +902,9 @@ carries the agent's brief, because ACP has no system prompt.
   the keys that run agents in the commands the agent runs. Verified live: a
   read of a `refuse_paths` file was refused with the reason, and the agent's
   shell saw no `GOOGLE_GENERATIVE_AI_API_KEY`. For other harnesses, set their
-  permission mode to "ask" so the questions come.
+  permission mode to "ask" so the questions come. A request is judged by
+  the tool's name, and by ACP's own `kind`, command and file locations,
+  since many harnesses send a title written for people in place of a name.
 - **What it does not claim.** Every reported tool call is audited
   (`supports_audit`). `tools_off` refuses the call, but the model still sees
   the tool (`supports_capability_scoping` is false). Commands run as the
@@ -2873,7 +2894,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.60.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.0"
 python -m ateam.supervisor --version
 ```
 

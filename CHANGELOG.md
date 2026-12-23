@@ -7,6 +7,31 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.61.0] - 2026-12-23
+
+### Added
+- **A check of what an ACP command can do as a teammate.**
+  `python -m ateam.acp_check -- some-cli acp` runs it through the real ACP
+  runner for four short turns, on a team of its own in a temporary
+  directory, and reports whether it reaches the team's tools, has its
+  outgoing mail held and corrected, is refused outside `write_roots`, stops
+  when cancelled, keeps its conversation in a new process and on another
+  model, and reports tokens. Run live on OpenCode 1.19.5 with two models.
+
+### Fixed
+- **`write_roots` holds on ACP harnesses that do not name their tools.** A
+  permission request was judged by the tool's name, and a title such as
+  "Editing a.txt", or the command itself, went through. The request's ACP
+  kind, command and file locations are now judged too.
+- **`write_roots` narrower than the working directory no longer refuses
+  every file write.** The call's directory, and a one-line content, were
+  read as files being written.
+- `bash -lc "..."` is looked into for writes, as `bash -c` was.
+- `validators` under the roster's `"policy"` are used. They were ignored
+  there without a word; only the top level counted.
+- The team's tools are recognised by the names other harnesses give them
+  (`mcp__ateam_bus__send_to_teammate`).
+
 ## [4.60.0] - 2026-12-23
 
 ### Added
@@ -2763,7 +2788,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.60.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.0...HEAD
+[4.61.0]: https://github.com/roelle/a-team/compare/v4.60.0...v4.61.0
 [4.60.0]: https://github.com/roelle/a-team/compare/v4.59.0...v4.60.0
 [4.59.0]: https://github.com/roelle/a-team/compare/v4.58.0...v4.59.0
 [4.58.0]: https://github.com/roelle/a-team/compare/v4.57.0...v4.58.0

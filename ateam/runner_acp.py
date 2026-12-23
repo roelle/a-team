@@ -52,6 +52,8 @@ import hashlib
 import json
 import os
 import queue
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -63,6 +65,7 @@ from pathlib import Path
 from . import config as cfg
 from . import hook_pre_tool_use
 from . import persona
+from . import policy
 from . import roster as roster_lib
 from . import scope
 from . import steer
@@ -128,7 +131,48 @@ def team_tool(name: str) -> str:
         for prefix in (f"ateam_{s}_", f"ateam_{s}."):
             if name.startswith(prefix):
                 return name[len(prefix):]
+    # As other harnesses name one: mcp__ateam_bus__send_to_teammate,
+    # ateam_bus/send_to_teammate, "send_to_teammate (ateam_bus MCP Server)".
+    m = _LOOSE_BEFORE.fullmatch(name.strip()) or _LOOSE_AFTER.fullmatch(name.strip())
+    if m and m[1] in policy.TEAM_TOOLS:
+        return m[1]
     return name
+
+
+_SERVER = r"ateam_(?:%s)" % "|".join(SERVERS)
+_LOOSE_BEFORE = re.compile(r"(?:mcp[\W_]*)?" + _SERVER + r"(?:__|\W+)(\w+)(?:\s*\([^()]*\))?")
+_LOOSE_AFTER = re.compile(r"(\w+)\s*\((?:from\s+)?" + _SERVER + r"\b[^()]*\)")
+
+#: ACP's kinds of tool call, as names the policy knows.
+KINDS = {"execute": "bash", "edit": "edit_file", "delete": "delete_file", "move": "move_file",
+         "read": "read_file"}
+_PATH_ARG = re.compile(r"path|file|dir|dest|target|^(from|to|source)$", re.I)
+
+
+def policy_calls(name: str, kind: str, args: dict, call: dict, cwd: str) -> list[tuple[str, dict]]:
+    """What the policy is asked about one permission request: [(tool, args)].
+
+    The policy reads a tool's name, and ACP does not promise one: a title is
+    for people ("Editing a.txt", or the command itself). What it does have is
+    the call's kind and the files it is at, so those are asked about too."""
+    tool = team_tool(name)
+    cmd = next((args[k] for k in ("command", "cmd", "CommandLine", "commandLine") if args.get(k)), None)
+    if isinstance(cmd, (list, tuple)):
+        words = [str(c) for c in cmd]
+        wrapped = len(words) == 3 and re.fullmatch(r"-[a-z]*c", words[1])       # bash -lc "..."
+        cmd = words[2] if wrapped else shlex.join(words)
+    if tool in policy.TEAM_TOOLS and not cmd:
+        return [(tool, args)]
+    out = [(tool, {**args, "command": cmd} if cmd else args)]
+    if kind == "execute" or cmd:
+        out.append(("bash", {**args, "command": str(cmd or name).strip().strip("`")}))
+    elif kind in KINDS:
+        paths = [x.get("path") for part in ("locations", "content") for x in call.get(part) or []
+                 if isinstance(x, dict)]
+        paths += [v for k, v in args.items() if _PATH_ARG.search(k) and k.lower() != "cwd"]
+        for p in dict.fromkeys(p for p in paths if isinstance(p, str) and p):
+            out.append((KINDS[kind], {"path": p, "cwd": cwd}))
+    return out
 
 
 class _Conn:
@@ -195,6 +239,8 @@ class AcpRunner(Runner):
     supports_capability_scoping = False
     # The model is a session setting, changed between turns.
     switches_model_in_conversation = True
+    #: How long a cancelled turn has to end before the process is.
+    cancel_wait_s = 30
 
     def __init__(self, config=None, observer=None):
         super().__init__(config, observer=observer)
@@ -523,7 +569,7 @@ class AcpRunner(Runner):
                         and not cancelled:
                     cancelled = True
                     conn.send("session/cancel", {"sessionId": conv}, notify=True)
-                    deadline = time.monotonic() + 30
+                    deadline = time.monotonic() + self.cancel_wait_s
                 try:
                     m = conn.next(0.5)
                 except queue.Empty:
@@ -555,6 +601,7 @@ class AcpRunner(Runner):
 
         stop = (result or {}).get("stopReason")
         usage["turn"] = (result or {}).get("usage")
+        self._finish_turn(result)
         self._record(agent, conv, model, t0, usage)
         if cancel.is_set():
             return "[error: turn cancelled]"
@@ -609,11 +656,14 @@ class AcpRunner(Runner):
         if method == "session/request_permission":
             call = p.get("toolCall") or {}
             prior = state.get("calls", {}).get(call.get("toolCallId"), {})
-            tool = team_tool(str(call.get("name") or prior.get("tool") or call.get("title") or ""))
+            named = str(call.get("name") or prior.get("original") or call.get("title") or "")
+            tool = team_tool(named)
             raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
             args = {**prior.get("args", {}), **raw}
             args.setdefault("cwd", cwd)
-            refusal = check(agent, tool, args, self.team_dir)
+            seen = {**(prior.get("call") or {}), **{k: v for k, v in call.items() if v}}
+            refusal = next((r for t, a in policy_calls(named, str(seen.get("kind") or ""), args, seen, cwd)
+                            if (r := check(agent, t, a, self.team_dir))), None)
             options = p.get("options") or []
             want = ("reject_once", "reject_always") if refusal else ("allow_once", "allow_always")
             pick = next((o for k in want for o in options if o.get("kind") == k), None)
@@ -638,7 +688,8 @@ class AcpRunner(Runner):
             original = str(u.get("name") or u.get("title") or "tool")
             name = team_tool(original)
             calls[tid] = {"tool": name, "original": original,
-                          "args": raw, "t0": time.monotonic(), "audited": False}
+                          "args": raw, "t0": time.monotonic(), "audited": False,
+                          "call": {k: u.get(k) for k in ("kind", "locations", "content", "title") if u.get(k)}}
             state.setdefault("calls", {})[tid] = calls[tid]
         elif kind == "tool_call_update":
             c = calls.get(u.get("toolCallId"))
@@ -646,6 +697,7 @@ class AcpRunner(Runner):
                 return
             if isinstance(u.get("rawInput"), dict) and u["rawInput"]:
                 c["args"] = {**c["args"], **u["rawInput"]}
+            c["call"].update({k: u[k] for k in ("kind", "locations") if u.get(k)})
             # Audited once it runs: a pending call's arguments may still be
             # on their way (OpenCode sends a command with the next update).
             if not c["audited"] and u.get("status") == "in_progress":
@@ -682,6 +734,9 @@ class AcpRunner(Runner):
         except Exception:
             pass                        # accounting must never break a turn
         steer.count_call(self.team_dir, agent, c["tool"], c["args"])
+
+    def _finish_turn(self, result: dict | None) -> None:
+        """The harness's answer to a prompt, for a subclass to look at."""
 
     def _record(self, agent: str, conv: str, model: str | None, t0: float, usage: dict) -> None:
         u = usage["turn"] or {}
@@ -809,7 +864,6 @@ def _cost_delta(team_dir, conv: str, total: float) -> float | None:
 
 def check(agent: str, tool: str, args: dict, team_dir=None) -> str | None:
     """The team's policy on one call, in a-team's names for it."""
-    from . import policy
     tool = team_tool(tool)
     refusal = policy.check_tool_policy(agent, tool, args or {},
                                        team_dir=team_dir or os.environ.get("ATEAM_TEAM_DIR"))
