@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.0"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.1"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.0"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.1"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -868,8 +868,9 @@ carries the agent's brief, because ACP has no system prompt.
   `gemini` (`gemini --experimental-acp`); `"command": [argv...]` runs any
   other ACP agent. `"env"`, `"model"` (when the roster names none),
   `"models"` (offered without asking the harness) and `"timeout"` are
-  optional. Only OpenCode has been run against it; the other presets are
-  those harnesses' documented ACP commands, untested.
+  optional. OpenCode has been run against it at length, and `agy acp`
+  through the check below; the other presets are those harnesses' documented
+  ACP commands, untested.
 - **Check a harness before you put a teammate on it:**
 
   ```bash
@@ -878,7 +879,8 @@ carries the agent's brief, because ACP has no system prompt.
   ```
 
   It runs the command as a teammate for four short turns, on a team of its
-  own in a temporary directory, and says what held: the team's tools
+  own in a directory it removes (under `~/.cache/a-team`, or `--dir`), and
+  says what held: the team's tools
   reached, outgoing mail held by a validator and corrected, writes and
   commands outside `write_roots` refused, a cancelled turn and its command
   stopped, the conversation kept in a new process and on a second model,
@@ -887,6 +889,14 @@ carries the agent's brief, because ACP has no system prompt.
   if it has one. OpenCode without a-team's plugin fails the two write checks
   as it comes, and passes everything once its `edit` and `bash` permissions
   are `ask`.
+- **`agy acp` needs `"toolPermission": "strict"`** for `write_roots` to hold
+  everywhere. With its default setting it asks before file writes, except
+  under `/tmp`, where it writes without a word; with `always-proceed` it
+  never asks. The setting is for everyone who uses that settings directory,
+  so give the team one of its own: put `{"toolPermission": "strict"}` in
+  `DIR/antigravity-cli/settings.json` and run
+  `"command": ["agy", "acp", "--gemini_dir", "DIR"]`. With that, agy 1.6.3
+  passed every check above.
 - **The harness's own config is used as is:** providers, sign-ins,
   `AGENTS.md`. Keys come from the supervisor's environment, never the roster.
 - **Policy covers only what the harness asks about.** A permission request
@@ -2894,7 +2904,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.0"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.1"
 python -m ateam.supervisor --version
 ```
 

@@ -99,7 +99,7 @@ Say, briefly and concretely:
 Reply with the handover itself: no preamble, no advice for others. Plain text or short lists, as long as it needs to be and no longer."""
 PROTOCOL_VERSION = 1
 
-#: Harnesses by name. Only OpenCode has been run against this runner; the
+#: Harnesses by name. OpenCode and `agy acp` (as a "command") have been run
 #: others are their documented ACP commands.
 PRESETS = {
     "opencode": {"command": ["opencode", "acp"], "plugin_dir": "opencode",
@@ -143,6 +143,22 @@ _SERVER = r"ateam_(?:%s)" % "|".join(SERVERS)
 _LOOSE_BEFORE = re.compile(r"(?:mcp[\W_]*)?" + _SERVER + r"(?:__|\W+)(\w+)(?:\s*\([^()]*\))?")
 _LOOSE_AFTER = re.compile(r"(\w+)\s*\((?:from\s+)?" + _SERVER + r"\b[^()]*\)")
 
+
+def unwrapped(name: str, args: dict) -> tuple[str, dict]:
+    """The team tool a harness's one generic MCP tool is calling, or the call
+    as it was given. agy reports every MCP call as call_mcp_tool, with
+    {"ServerName": "ateam_bus", "ToolName": "send_to_teammate", "Arguments"}."""
+    if re.fullmatch(_SERVER, str(_mcp_server(args) or "")):
+        inner, inner_args = triggers.unwrap(name, args)
+        if inner in policy.TEAM_TOOLS:
+            return inner, inner_args
+    return team_tool(name), args
+
+
+def _mcp_server(args: dict) -> str | None:
+    return next((args[k] for k in ("ServerName", "server_name", "serverName") if args.get(k)), None)
+
+
 #: ACP's kinds of tool call, as names the policy knows.
 KINDS = {"execute": "bash", "edit": "edit_file", "delete": "delete_file", "move": "move_file",
          "read": "read_file"}
@@ -155,13 +171,17 @@ def policy_calls(name: str, kind: str, args: dict, call: dict, cwd: str) -> list
     The policy reads a tool's name, and ACP does not promise one: a title is
     for people ("Editing a.txt", or the command itself). What it does have is
     the call's kind and the files it is at, so those are asked about too."""
-    tool = team_tool(name)
     cmd = next((args[k] for k in ("command", "cmd", "CommandLine", "commandLine") if args.get(k)), None)
     if isinstance(cmd, (list, tuple)):
         words = [str(c) for c in cmd]
         wrapped = len(words) == 3 and re.fullmatch(r"-[a-z]*c", words[1])       # bash -lc "..."
         cmd = words[2] if wrapped else shlex.join(words)
+    tool, inner = unwrapped(name, args)
     if tool in policy.TEAM_TOOLS and not cmd:
+        return [(tool, inner)]
+    if _mcp_server(args) and not cmd:
+        # Another server's tool: agy gives it the kind "execute", and it is
+        # no shell command for all that.
         return [(tool, args)]
     out = [(tool, {**args, "command": cmd} if cmd else args)]
     if kind == "execute" or cmd:
@@ -657,9 +677,9 @@ class AcpRunner(Runner):
             call = p.get("toolCall") or {}
             prior = state.get("calls", {}).get(call.get("toolCallId"), {})
             named = str(call.get("name") or prior.get("original") or call.get("title") or "")
-            tool = team_tool(named)
             raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
-            args = {**prior.get("args", {}), **raw}
+            args = {**prior.get("raw", {}), **raw}
+            tool = unwrapped(named, args)[0]
             args.setdefault("cwd", cwd)
             seen = {**(prior.get("call") or {}), **{k: v for k, v in call.items() if v}}
             refusal = next((r for t, a in policy_calls(named, str(seen.get("kind") or ""), args, seen, cwd)
@@ -686,9 +706,9 @@ class AcpRunner(Runner):
             tid = u.get("toolCallId")
             raw = u.get("rawInput") if isinstance(u.get("rawInput"), dict) else {}
             original = str(u.get("name") or u.get("title") or "tool")
-            name = team_tool(original)
-            calls[tid] = {"tool": name, "original": original,
-                          "args": raw, "t0": time.monotonic(), "audited": False,
+            name, args = unwrapped(original, raw)
+            calls[tid] = {"tool": name, "original": original, "raw": raw,
+                          "args": args, "t0": time.monotonic(), "audited": False,
                           "call": {k: u.get(k) for k in ("kind", "locations", "content", "title") if u.get(k)}}
             state.setdefault("calls", {})[tid] = calls[tid]
         elif kind == "tool_call_update":
@@ -696,7 +716,8 @@ class AcpRunner(Runner):
             if c is None:
                 return
             if isinstance(u.get("rawInput"), dict) and u["rawInput"]:
-                c["args"] = {**c["args"], **u["rawInput"]}
+                c["raw"] = {**c["raw"], **u["rawInput"]}
+                c["tool"], c["args"] = unwrapped(c["original"], c["raw"])
             c["call"].update({k: u[k] for k in ("kind", "locations") if u.get(k)})
             # Audited once it runs: a pending call's arguments may still be
             # on their way (OpenCode sends a command with the next update).

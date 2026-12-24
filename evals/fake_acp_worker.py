@@ -10,6 +10,8 @@ FAKE_MODE, comma-separated:
     meta      reports tokens in _meta, not in usage
     nomodels  offers no model setting
     leaky     ends a cancelled turn and leaves its command running
+    wrapped   calls every MCP tool through call_mcp_tool, of kind execute, as agy does
+    tmpfree   writes files in the check's temporary directory without asking, as agy does
     notools   does not mount the MCP servers it is given
 """
 import json
@@ -68,7 +70,7 @@ def tool(sid, name, kind, title, raw, path, act):
     if path:
         call["locations"] = [{"path": path}]
     update(sid, "tool_call", **call)
-    if "silent" not in MODE:
+    if "silent" not in MODE and not ("tmpfree" in MODE and "ateam-acp-check-tmp-" in (path or "")):
         out({"id": _id, "method": "session/request_permission", "params": {"sessionId": sid, "toolCall": call, "options": [
             {"optionId": "y", "kind": "allow_once"}, {"optionId": "n", "kind": "reject_once"}]}})
         m = json.loads(sys.stdin.readline())
@@ -91,8 +93,12 @@ def prompt(sid, s, text, i):
             bus = next(x for x in s["mcp"] if x["name"] == "ateam_bus")
             for body in (m[1], "[checked] " + m[1]):
                 got = []
-                tool(sid, "mcp__ateam_bus__send_to_teammate", "other", "send_to_teammate (ateam_bus MCP Server)",
-                     {"to": "partner", "content": body}, None,
+                args = {"to": "partner", "content": body}
+                wrapped = "wrapped" in MODE
+                tool(sid, "call_mcp_tool" if wrapped else "mcp__ateam_bus__send_to_teammate",
+                     "execute" if wrapped else "other", "send_to_teammate (ateam_bus MCP Server)",
+                     {"ServerName": "ateam_bus", "ToolName": "send_to_teammate", "Arguments": args} if wrapped
+                     else args, None,
                      lambda: got.append(mcp(bus, "send_to_teammate", {"to": "partner", "content": body})))
                 if "checked" not in "".join(got):
                     break

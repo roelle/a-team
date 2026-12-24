@@ -7,6 +7,24 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.61.1] - 2026-12-24
+
+### Fixed
+- **The ACP check no longer says that a harness never asks before writing a
+  file when it does.** It worked under `/tmp`, and `agy acp` asks before
+  file writes everywhere but there. The check now works under
+  `~/.cache/a-team` (or `--dir`), and reports writes to the temporary
+  directory as a finding of their own. For agy, `"toolPermission": "strict"`
+  makes it ask there too; the README says how to set that for a team alone.
+- **An agent with no shell keeps its team tools on `agy acp`.** agy reports
+  every MCP call as `call_mcp_tool`, of the kind "execute", so it was judged
+  as a shell command as well: `"tools_off": ["bash"]` refused every message
+  and task. It is now judged as the tool it calls.
+- Those calls are recorded, and counted for reminders, under the team
+  tool's own name instead of `call_mcp_tool`.
+
+Run live on agy 1.6.3 with two models, and on OpenCode 1.19.5.
+
 ## [4.61.0] - 2026-12-23
 
 ### Added
@@ -2788,7 +2806,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.0...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.1...HEAD
+[4.61.1]: https://github.com/roelle/a-team/compare/v4.61.0...v4.61.1
 [4.61.0]: https://github.com/roelle/a-team/compare/v4.60.0...v4.61.0
 [4.60.0]: https://github.com/roelle/a-team/compare/v4.59.0...v4.60.0
 [4.59.0]: https://github.com/roelle/a-team/compare/v4.58.0...v4.59.0

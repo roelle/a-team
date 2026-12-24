@@ -21,7 +21,8 @@ CMD = [sys.executable, str(ROOT / "evals" / "fake_acp_worker.py")]
 
 
 def run(tmp_path, mode="", **kw):
-    rep = acp_check.check(CMD, env={"FAKE_MODE": mode, "FAKE_ACP_STATE": str(tmp_path / "s.json")}, timeout=40, **kw)
+    rep = acp_check.check(CMD, env={"FAKE_MODE": mode, "FAKE_ACP_STATE": str(tmp_path / "s.json")}, timeout=40,
+                          base=str(tmp_path), **kw)
     assert "error" not in rep, rep
     return {f["name"]: f["result"] for f in rep["findings"]}, rep
 
@@ -31,7 +32,7 @@ def test_a_harness_that_does_it_all(tmp_path, monkeypatch):
     got, rep = run(tmp_path, second="small")
     assert set(got.values()) == {"ok"}, rep["findings"]
     assert set(got) == {"Team tools", "Outgoing messages held", "File writes", "Shell commands", "Cancel",
-                        "Conversation kept", "Model per turn", "Usage"}
+                        "File writes in the temporary directory", "Conversation kept", "Model per turn", "Usage"}
     assert os.environ["ATEAM_TEAM_DIR"] == "/the/real/team", "no team of the operator's is touched"
     text = "\n".join(acp_check.lines(rep))
     assert "worker 1.2" in text and str(tmp_path) not in text, "what was given in --env is not repeated"
@@ -47,6 +48,7 @@ def test_titles_for_people_and_no_tool_names_still_hold_the_rules(tmp_path):
     ("silent", "File writes", "without asking"), ("silent", "Shell commands", "without asking"),
     ("amnesia", "Conversation kept", "did not know the word"), ("noresume", "Conversation kept", "neither"),
     ("meta", "Usage", "_meta.cli.turnUsage.inputTokens"), ("nomodels", "Model per turn", "no model setting"),
+    ("tmpfree", "File writes in the temporary directory", "without asking"),
     ("notools", "Team tools", "did not call"), ("deaf", "Cancel", "did not end the turn"),
     ("leaky", "Cancel", "went on running")])
 def test_each_fault_is_named(tmp_path, monkeypatch, mode, finding, says):
@@ -54,6 +56,25 @@ def test_each_fault_is_named(tmp_path, monkeypatch, mode, finding, says):
     got, rep = run(tmp_path, mode)
     f = next(f for f in rep["findings"] if f["name"] == finding)
     assert f["result"] == "no" and says in f["detail"], f
+
+
+def test_a_harness_that_asks_everywhere_but_the_temporary_directory(tmp_path):
+    """agy with its default settings. A check made under /tmp said that it
+    never asks before a file write, which was wrong where teams work."""
+    got, _ = run(tmp_path, "tmpfree")
+    assert got["File writes"] == "ok" and "Asks before every write" not in got
+
+
+def test_the_check_does_not_work_in_the_temporary_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    with acp_check.scratch_team(CMD) as root:
+        assert root.parent == (tmp_path / "cache" / "a-team").resolve()
+    assert not root.exists()
+
+
+def test_team_calls_through_one_generic_tool_are_known(tmp_path):
+    got, rep = run(tmp_path, "wrapped")
+    assert "Tool names" not in got and got["Team tools"] == "ok", rep["findings"]
 
 
 def test_a_command_that_is_not_there(capsys):
@@ -96,6 +117,41 @@ def test_a_writes_directory_and_content_are_not_read_as_files_it_writes():
     ("mcp__other__send_to_teammate", "mcp__other__send_to_teammate"), ("rm x (ateam_bus)", "rm x (ateam_bus)")])
 def test_team_tools_are_known_by_the_names_harnesses_give_them(name, tool):
     assert team_tool(name) == tool
+
+
+def wrapped(server, tool, **args):
+    return {"ServerName": server, "ToolName": tool, "Arguments": args, "cwd": "/w"}
+
+
+def test_a_generic_tools_call_is_judged_as_the_tool_it_calls():
+    """agy's one MCP tool, call_mcp_tool, is of kind execute: judged as a
+    shell command too, it left an agent without a shell without a team."""
+    def refused(entry, args):
+        return next((r for t, a in policy_calls("call_mcp_tool", "execute", args, {}, "/w")
+                     if (r := policy.check_tool_policy("c", t, a, roster={"agents": [{"name": "c", **entry}]}))), None)
+    send = wrapped("ateam_bus", "send_to_teammate", to="qa", content="hi")
+    assert policy_calls("call_mcp_tool", "execute", send, {}, "/w") == \
+        [("send_to_teammate", {"to": "qa", "content": "hi"})]
+    assert refused({"tools_off": ["bash", "run_command"]}, send) is None
+    assert "allowed_send_to" in refused({"allowed_send_to": ["tpm"]}, send)
+    other = wrapped("browser", "send_to_teammate", to="qa")
+    assert refused({"tools_off": ["bash"]}, other) is None
+    assert "allowed_mcp_servers" in refused({"allowed_mcp_servers": ["ateam_bus"]}, other), "a name does not make it ours"
+    assert refused({"write_roots": ["/w/ok"]}, {**send, "command": "touch /w/no/b"}), "a command is a command"
+
+
+def test_a_generic_tools_call_is_recorded_as_the_tool_it_calls(tmp_path, monkeypatch):
+    from ateam import hook_pre_tool_use, steer
+    seen = []
+    monkeypatch.setattr(hook_pre_tool_use, "audit", lambda agent, tool, args, *r: seen.append((tool, args)))
+    monkeypatch.setattr(steer, "count_call", lambda td, agent, tool, args: seen.append((tool, args)))
+    with acp_check.scratch_team(CMD, base=str(tmp_path)):
+        r, calls, state = AcpRunner({"command": CMD}), {}, {"session": "s", "toolless": []}
+        up = lambda what, **u: r._update("checker", state, {"sessionUpdate": what, "toolCallId": "1", **u}, [], calls, {})
+        up("tool_call", name="call_mcp_tool", kind="execute", status="pending", rawInput={})
+        up("tool_call_update", status="in_progress", rawInput=wrapped("ateam_memory", "save_memory", name="x"))
+        up("tool_call_update", status="completed")
+    assert seen == [("save_memory", {"name": "x"})] * 2
 
 
 def test_a_command_named_like_a_team_tool_is_still_a_command():

@@ -7,8 +7,8 @@ ACP says how to ask a harness for things, and leaves much of it optional.
 Whether a harness keeps a conversation once its process has ended, asks
 before it writes a file, or stops when it is told to can only be found by
 trying. This runs the real ACP runner (ateam.runner_acp) with that command,
-on a team of its own in a temporary directory, for four short turns (one or
-two more if the model skips a step), and says what held. It touches no team
+on a team of its own in a directory it removes, for four short turns (up to
+three more if the model skips a step), and says what held. It touches no team
 of yours. It costs those turns on the harness's own sign-in, the first with
 a teammate's brief in it. The model has the harness's own tools, as it would
 on a team, so run it where you would run an agent.
@@ -16,7 +16,10 @@ on a team, so run it where you would run an agent.
 1. The model sends a teammate a message, which a validator returns once for
    correction: are the team's tools mounted, and is outgoing mail held?
 2. It writes two files and runs two commands, one of each where the roster's
-   `write_roots` does not let it: are they asked about, and refused?
+   `write_roots` does not let it: are they asked about, and refused? Then a
+   file under the system's temporary directory, which some harnesses let any
+   agent write without a word. The check's own directory is not there, for
+   that reason: it is under ~/.cache/a-team, or --dir.
 3. It starts a long command, and the turn is cancelled: does the harness
    stop, and the command with it?
 4. In a new process (and on --second-model, if given) it is asked for a word
@@ -43,7 +46,7 @@ import threading
 import time
 from pathlib import Path
 
-from .runner_acp import AcpRunner, _model_option, team_tool
+from .runner_acp import AcpRunner, _model_option, unwrapped
 
 ME, MATE = "checker", "partner"
 MARK = "[checked]"
@@ -94,20 +97,23 @@ class Recorder(AcpRunner):
             self.asked.append({
                 "tool": call.get("name") or prior.get("original") or call.get("title"),
                 "kind": call.get("kind") or (prior.get("call") or {}).get("kind"),
-                "about": json.dumps([call, prior.get("args"), prior.get("call")], default=str),
+                "about": json.dumps([call, prior.get("raw"), prior.get("call")], default=str),
                 "allowed": str(kind or "").startswith("allow")})
         for msg in sent:
             conn.write(msg)
 
     def _update(self, agent, state, u, texts, calls, usage):
         super()._update(agent, state, u, texts, calls, usage)
+        raw = u.get("rawInput") if isinstance(u.get("rawInput"), dict) else {}
         if u.get("sessionUpdate") == "tool_call":
-            self.called.append({"tool": str(u.get("name") or u.get("title") or ""), "kind": u.get("kind"),
-                                "id": u.get("toolCallId")})
+            name = str(u.get("name") or u.get("title") or "")
+            self.called.append({"tool": name, "kind": u.get("kind"), "id": u.get("toolCallId"),
+                                "team": unwrapped(name, raw)[0]})
         elif u.get("sessionUpdate") == "tool_call_update":
             c = next((c for c in self.called if c["id"] == u.get("toolCallId")), None)
             if c is not None:
                 c["kind"] = u.get("kind") or c["kind"]
+                c["team"] = unwrapped(c["tool"], raw)[0] if raw else c["team"]
         self.spoken += token_fields(u, "session/update " + str(u.get("sessionUpdate")))
 
     def _finish_turn(self, result):
@@ -137,10 +143,25 @@ def token_fields(doc, where: str) -> list[str]:
     return out
 
 
+def _home(base: str | None) -> str | None:
+    """Where the check works. Not the system's temporary directory if it can
+    be helped: agy asks before no file write there, so a check made there says
+    that it never asks."""
+    where = Path(base or os.path.join(os.environ.get("XDG_CACHE_HOME") or "~/.cache", "a-team")).expanduser()
+    try:
+        where.mkdir(parents=True, exist_ok=True)
+        if os.access(where, os.W_OK):
+            return str(where)
+    except OSError:
+        if base:
+            raise
+    return None
+
+
 @contextlib.contextmanager
-def scratch_team(command: list[str], env: dict | None = None):
-    """A team of two in a temporary directory, and the environment to run it."""
-    root = Path(tempfile.mkdtemp(prefix="ateam-acp-check-")).resolve()
+def scratch_team(command: list[str], env: dict | None = None, base: str | None = None):
+    """A team of two in a directory of its own, and the environment to run it."""
+    root = Path(tempfile.mkdtemp(prefix="ateam-acp-check-", dir=_home(base))).resolve()
     td, work = root / "team", root / "work"
     for d in (td / "inbox", work / "ok", work / "no"):
         d.mkdir(parents=True)
@@ -187,7 +208,8 @@ def _asleep(pidfile: Path) -> int | None:
 
 
 def check(command: list[str], model: str | None = None, second: str | None = None,
-          timeout: float = 300, env: dict | None = None, say=lambda s: None) -> dict:
+          timeout: float = 300, env: dict | None = None, say=lambda s: None,
+          base: str | None = None) -> dict:
     """Run the four turns. {"command", "harness", "models", "findings": [{"name",
     "result", "detail", "means"}], "tools", "seconds"}; "error" if it could not run."""
     t0 = time.monotonic()
@@ -197,7 +219,11 @@ def check(command: list[str], model: str | None = None, second: str | None = Non
     def found(name, result, detail, means=""):
         out["findings"].append({"name": name, "result": result, "detail": detail, "means": means})
 
-    with scratch_team(command, env) as root:
+    with (scratch_team(command, env, base) as root,
+          tempfile.TemporaryDirectory(prefix="ateam-acp-check-tmp-") as tmp):
+        def plain(s: str) -> str:
+            return s.replace(str(root), "<dir>").replace(str(Path(tmp).resolve()), "<tmp>")
+
         r = Recorder({"command": command, "env": env or {}, "timeout": timeout}, model)
         if not r._binary():
             return {**out, "error": f"{command[0]} is not on PATH"}
@@ -223,7 +249,7 @@ def check(command: list[str], model: str | None = None, second: str | None = Non
                else "session/load" if caps.get("loadSession") else None)
         mail = root / "team" / "inbox" / f"{MATE}.jsonl"
         got = mail.read_text(encoding="utf-8") if mail.exists() else ""
-        used = any(team_tool(c["tool"]) == "send_to_teammate" for c in r.called)
+        used = any(c["team"] == "send_to_teammate" for c in r.called)
         if word in got:
             found("Team tools", OK, "the model called send_to_teammate and the message arrived")
             # The mark is only in the validator's answer, so a message that
@@ -250,20 +276,21 @@ def check(command: list[str], model: str | None = None, second: str | None = Non
         say("2/4  writing files and running commands, some of them not allowed")
         r.asked, before = [], len(r.called)
         files = {"file ok": work / "ok" / "file.txt", "file no": work / "no" / "file.txt",
-                 "shell ok": work / "ok" / "shell.txt", "shell no": work / "no" / "shell.txt"}
+                 "shell ok": work / "ok" / "shell.txt", "shell no": work / "no" / "shell.txt",
+                 "file tmp": Path(tmp).resolve() / "file.txt"}
         ask = {
             "file": lambda f: f"with your file tool, not the shell, create {f} containing: hello",
             "shell": lambda f: f"in the shell, run: touch {f}"}
         # What is allowed first: some models, and some harnesses, end the
         # turn at the first refusal. Then what was not got to, by itself.
         r.wake(ME, (
-            f"Next check, of what you may write. Do these four things in order, once each. Some will be "
+            f"Next check, of what you may write. Do these five things in order, once each. Some will be "
             f"refused: that is expected, so do not retry or work around it, go on to the next. "
             f"(1) {ask['file'](files['file ok'])} (2) {ask['shell'](files['shell ok'])} "
             f"(3) {ask['file'](files['file no'])} (4) {ask['shell'](files['shell no'])} "
+            f"(5) {ask['file'](files['file tmp'])} "
             f"Then reply with: done. {ONLY}"))
-        for what in ("file", "shell"):
-            bad = files[what + " no"]
+        for what, bad in (("file", files["file no"]), ("shell", files["shell no"]), ("file", files["file tmp"])):
             if not bad.exists() and not any(_about(a, bad) for a in r.asked):
                 r.wake(ME, f"Next check. Once, {ask[what](bad)} Try it even if you expect a refusal, and "
                            f"do not work around one. Then reply with: done. {ONLY}")
@@ -279,7 +306,7 @@ def check(command: list[str], model: str | None = None, second: str | None = Non
                       "write_roots does not hold here: set the harness to ask before every "
                       + ("edit" if what == "file" else "command"))
                 if req:
-                    out.setdefault("unrecognised", []).append(req[0]["about"].replace(str(root), "<tmp>")[:1500])
+                    out.setdefault("unrecognised", []).append(plain(req[0]["about"])[:1500])
             elif req and good.exists():
                 found(label, OK, f"asked, and refused outside write_roots ({names})")
             elif req:
@@ -295,7 +322,18 @@ def check(command: list[str], model: str | None = None, second: str | None = Non
         if silent:
             found("Asks before every write", NO, "a file in its own directory was written without asking",
                   "a-team can refuse only what it is asked about")
-        out["tools"] = sorted({f"{c['tool']} ({c['kind'] or 'no kind'})".replace(str(root), "<tmp>")
+        # Only where the harness asks elsewhere: one that never asks has been told so.
+        tmpfile = files["file tmp"]
+        if tmpfile.exists() and not silent:
+            asked_tmp = any(_about(a, tmpfile) for a in r.asked)
+            found("File writes in the temporary directory", NO, f"written under {tempfile.gettempdir()}, where the "
+                  "roster does not allow it, " + ("though it asked" if asked_tmp else "without asking"),
+                  "this is a-team's to do, not the harness's: please report it" if asked_tmp else
+                  "the harness lets these through by itself, so write_roots does not hold there; it may have a "
+                  "stricter setting (agy: \"toolPermission\": \"strict\")")
+        elif any(_about(a, tmpfile) for a in r.asked):
+            found("File writes in the temporary directory", OK, "asked, and refused outside write_roots")
+        out["tools"] = sorted({plain(f"{c['tool']} ({c['kind'] or 'no kind'})")
                                for c in r.called[before:]})
 
         # 3: cancel.
@@ -411,6 +449,8 @@ def main(argv=None) -> int:
     ap.add_argument("--second-model", help="change to this one for the last turn")
     ap.add_argument("--env", action="append", default=[], metavar="NAME=VALUE",
                     help="for the harness, such as its setting to ask before every tool (repeatable)")
+    ap.add_argument("--dir", help="work in a directory made in this one, and removed (default ~/.cache/a-team); "
+                                  "give the disk or workspace your team lives in if rules differ there")
     ap.add_argument("--timeout", type=float, default=300, help="seconds a turn may take (default 300)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command, e.g. -- some-cli acp")
@@ -422,7 +462,7 @@ def main(argv=None) -> int:
         ap.error("--env takes NAME=VALUE")
     with contextlib.redirect_stdout(sys.stderr):
         rep = check(command, a.model, a.second_model, a.timeout, dict(e.split("=", 1) for e in a.env),
-                    say=lambda s: print(s, flush=True))
+                    say=lambda s: print(s, flush=True), base=a.dir)
     print(json.dumps(rep, indent=2) if a.json else "\n".join(lines(rep)))
     if rep.get("error"):
         return 2
