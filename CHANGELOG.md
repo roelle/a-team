@@ -7,6 +7,25 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.61.2] - 2026-12-24
+
+### Fixed
+- **A model that runs out on `agy acp` no longer passes for a finished
+  turn.** The CLI ends such a turn normally, with "⚠ You have exhausted your
+  quota on this model." as the agent's reply. So the mail counted as
+  handled, the agent stayed on the model, and its pool was never marked used
+  up. A turn that ends on a refusal like that is now a failed turn: the agent
+  carries on with its next model, in the same conversation. Its busy-server
+  message is a passing failure, and its three out-of-credit messages stop
+  the team as an empty account does. An agent that writes about quotas, or
+  ends on a warning of its own, is not taken for one.
+- "Exhausted your quota" and "high traffic" count as a model with no room on
+  every runner. Two failures with no passing cause retire a conversation,
+  and an empty quota is no reason to.
+- A refusal is never kept as the handover note of a long conversation.
+
+The wordings are from the CLI itself; no quota was run out to see one live.
+
 ## [4.61.1] - 2026-12-24
 
 ### Fixed
@@ -2806,7 +2825,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.1...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.2...HEAD
+[4.61.2]: https://github.com/roelle/a-team/compare/v4.61.1...v4.61.2
 [4.61.1]: https://github.com/roelle/a-team/compare/v4.61.0...v4.61.1
 [4.61.0]: https://github.com/roelle/a-team/compare/v4.60.0...v4.61.0
 [4.60.0]: https://github.com/roelle/a-team/compare/v4.59.0...v4.60.0

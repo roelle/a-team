@@ -10,6 +10,8 @@ A prompt is acted on by words in it:
     "team-tool"        reports a call to ateam_bus_send_to_teammate
     "unavailable"      reports a failed team-tool call (tool unavailable)
     "fail429"          answers the prompt with a 429 error (on model FAKE_ACP_FULL)
+    "refused: <text>"  on model FAKE_ACP_FULL, ends the turn well with some words
+                       and then <text> as agy words a refusal: "\\n⚠ <text>\\n"
     "context:<N>"      reports N tokens of context in use
     "wait-for-cancel"  after that, waits for session/cancel and ends cancelled
     "plugin-tokens:<N>" first writes N to acp_context/<agent>.json, as the
@@ -106,6 +108,9 @@ def main():
             if "write the handover" in text.lower():
                 reply = "HANDOVER: on branch feat-1; next, run the suite and answer qa in thread abc123"
             used = 1000 * (s["turns"] + 1)
+            if "refused: " in text and s["model"] == os.environ.get("FAKE_ACP_FULL", "big"):
+                said = text.split("refused: ", 1)[1].splitlines()[0]
+                reply = f"Looking now.\n⚠ {said}\n"
             if "context:" in text:
                 used = int(text.split("context:", 1)[1].split()[0])
             if "run: " in text:

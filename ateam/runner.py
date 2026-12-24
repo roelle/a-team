@@ -42,8 +42,8 @@ from .names import current_spec
 # the model provider killed two unattended runs in ten minutes: the SDK retried
 # twice, gave up, and the supervisor logged it and moved on -- losing a run with
 # real state in it. Retrying here costs a sleep; not retrying costs the episode.
-RETRYABLE = ("503", "529", "unavailable", "overloaded", "high demand", "429",
-             "resource_exhausted", "rate limit", "timeout", "temporarily")
+RETRYABLE = ("503", "529", "unavailable", "overloaded", "high demand", "high traffic", "429",
+             "resource_exhausted", "exhausted your quota", "rate limit", "timeout", "temporarily")
 RETRY_ATTEMPTS = int(os.environ.get("ATEAM_RETRY_ATTEMPTS", 4))
 RETRY_BASE_SECONDS = float(os.environ.get("ATEAM_RETRY_BASE", 5))
 
@@ -51,8 +51,8 @@ RETRY_BASE_SECONDS = float(os.environ.get("ATEAM_RETRY_BASE", 5))
 #: Of those, the ones that say this model has no room just now -- out of
 #: quota, or out of capacity -- rather than that the call went wrong. Another
 #: model may well have room.
-CAPACITY = ("429", "503", "529", "overloaded", "unavailable", "high demand",
-            "resource_exhausted", "rate limit", "rate_limit", "too many requests")
+CAPACITY = ("429", "503", "529", "overloaded", "unavailable", "high demand", "high traffic",
+            "resource_exhausted", "exhausted your quota", "rate limit", "rate_limit", "too many requests")
 #: How long a model that refused for capacity is passed over, when the
 #: roster names models to fall back to and no `fallback_cooldown` is set.
 COOLDOWN_S = 600

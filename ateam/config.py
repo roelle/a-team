@@ -232,6 +232,8 @@ BUDGET_HALT_PATTERNS = tuple(p.strip().lower() for p in os.environ.get(
     "payment required,http 402,error 402,"
     # AI Studio says this in a 429, so it looks like a rate limit until read.
     "prepayment credits are depleted,spend cap,spending cap,"
+    # The agy CLI's.
+    "credits balance is too low,out of prepaid ai credits,prepaid balance is insufficient,"
     # OpenRouter's, for a gateway.
     "insufficient credits,key limit exceeded").split(",") if p.strip())
 

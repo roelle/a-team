@@ -17,8 +17,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ateam import quota, runner as runner_lib  # noqa: E402
-from ateam.runner_acp import AcpRunner, team_tool  # noqa: E402
+from ateam import config, pools, quota, runner as runner_lib  # noqa: E402
+from ateam.runner_acp import AcpRunner, refusal_in, team_tool  # noqa: E402
 
 FAKE = ROOT / "evals" / "fake_acp_agent.py"
 
@@ -121,6 +121,80 @@ def test_a_full_model_falls_back(team):
     out = runner(model="big").wake("coder", "fail429")
     assert out.startswith("[medium]"), out
     assert quota.cooling(team, "big")
+
+
+# --- agy ends a refused turn as if it had gone well, the refusal as its text ----------
+
+OUT = "You have exhausted your quota on this model."
+
+
+def put(team, **keys):
+    doc = json.loads((team / "roster.json").read_text())
+    (team / "roster.json").write_text(json.dumps({**doc, **keys}))
+
+
+def test_a_quota_refusal_worded_as_a_reply_moves_the_turn_and_marks_the_pool(team):
+    put(team, fallback_models=["medium"], model_pools={"best": {"models": ["big"], "window": "20h"}})
+    r = runner(model="big")
+    assert r.wake("coder", f"refused: {OUT}").startswith("[medium]")
+    assert json.loads((team / "pools.json").read_text())["best"]["out"]
+    assert r.conversation_id("coder") == "ses_1", "in the conversation it was in"
+
+
+def test_without_a_fallback_it_is_a_failure_that_costs_no_conversation(team):
+    out = runner(model="big").wake("coder", f"refused: {OUT}")
+    assert out.startswith("[error:") and OUT in out
+    assert runner_lib.is_retryable(out), "two failures with no passing cause retire a conversation"
+    assert not any(p in out.lower() for p in config.BUDGET_HALT_PATTERNS), "one model is not the account"
+
+
+def test_a_busy_server_is_not_an_empty_pool(team):
+    put(team, fallback_models=["medium"], model_pools={"best": {"models": ["big"]}})
+    out = runner(model="big").wake(
+        "coder", "refused: Our servers are experiencing high traffic right now, please try again in a minute.")
+    assert out.startswith("[medium]") and not (team / "pools.json").exists()
+
+
+@pytest.mark.parametrize("said", [
+    "Your AI credits balance is too low to continue.",
+    "Your organization is out of prepaid AI credits. Contact your administrator to add more credits.",
+    "Your organization's prepaid balance is insufficient. Contact your administrator to add funds."])
+def test_an_account_with_no_credit_is_the_accounts_failure(team, said):
+    out = runner(model="big").wake("coder", f"refused: {said}")
+    assert out.startswith("[error:") and any(p in out.lower() for p in config.BUDGET_HALT_PATTERNS)
+    assert not runner_lib.is_retryable(out) and not pools.says_out(out)
+
+
+@pytest.mark.parametrize("text,idle,refused", [
+    (f"Done.\n\u26a0 {OUT}\n", False, True), (f"\n\u26a0\ufe0f {OUT} It resets in 3h.\n", False, True),
+    (f"\n\u26a0 {OUT}\nCarrying on: done.", False, False), (f'It says "{OUT}"', False, False),
+    (f"> \u26a0 {OUT}", False, False), ("\u26a0 Blocked on Matt: which quota?", True, False),
+    ("Tests pass.\n\u26a0 The build quota is exhausted.\n", False, False),
+    ("\n\u26a0 Something new went wrong.\n", True, True), ("\n\u26a0 Something new went wrong.\n", False, False)])
+def test_only_what_the_harness_ended_on_is_a_refusal(text, idle, refused):
+    assert bool(refusal_in(text, idle=idle)) == refused
+
+
+def test_a_pools_own_words_are_looked_for_there_too(team):
+    put(team, fallback_models=["medium"],
+        model_pools={"best": {"models": ["big"], "out_patterns": ["come back tomorrow"]}})
+    from ateam.supervisor import Supervisor
+    from ateam.transport import load as load_transport
+    load_transport("user").send("coder", "refused: That is all, come back tomorrow.")
+    sup = Supervisor({"coder": ""}, runner(model="big"), quiet=True, require_review=False)
+    try:
+        sup.run_until_idle()
+    finally:
+        sup.close()
+    models = [e["params"]["value"] for e in fake(team)["log"] if e["method"] == "session/set_config_option"]
+    assert len(prompts(team)) == 2 and models == ["medium"], "the same mail, on the next model"
+
+
+def test_a_refusal_is_not_kept_as_a_handover(team):
+    r = runner(model="big", handover={"at": 5000})
+    out = r.wake("coder", f"context:9000 refused: {OUT}")
+    assert OUT in out and r.conversation_id("coder") == "ses_1"
+    assert not (team / "handovers").exists()
 
 
 def test_the_models_are_the_harnesss_own(team):

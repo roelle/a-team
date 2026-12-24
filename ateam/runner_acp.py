@@ -119,6 +119,32 @@ KEYS = ("OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_
 PLUGINS = Path(__file__).resolve().parent / "acp_plugins"
 
 
+#: agy ends a turn its provider refused as if it had gone well: stopReason
+#: end_turn, and the refusal as the agent's own words, "\n⚠ <text>\n".
+_NOTICE = re.compile(r"(?:^|\n)[ \t]*\u26a0\ufe0f?[ \t]*([^\n]+?)\s*$")
+_REFUSED = re.compile(
+    r"You have exhausted your quota on this model\b|Our servers are experiencing high traffic\b"
+    r"|Your AI credits balance is too low\b|Your organization is out of prepaid AI credits\b"
+    r"|Your organization's prepaid balance is insufficient\b", re.I)
+
+
+def refusal_in(text: str, patterns=(), idle: bool = False) -> str | None:
+    """The provider's refusal a turn ended on, if its text ends with one.
+
+    Only the last line counts, with its warning sign: what the harness got
+    past is no failure, and an agent may write about quotas, or end on a
+    warning of its own. `patterns` are a model pool's out_patterns. `idle`: the
+    agent called no tool; then a warning alone, set off by line breaks as the
+    harness sends it, is a refusal whatever its words."""
+    m = _NOTICE.search(text or "")
+    if not m:
+        return None
+    said = m[1]
+    if _REFUSED.match(said) or any(re.search(p, said, re.I) for p in patterns):
+        return said
+    return said if idle and re.fullmatch(r"\n\u26a0[^\n]+\n", text) else None
+
+
 class AcpError(RuntimeError):
     """An error answer from the harness: its message, worded so with_retry
     and the fallback can read it (a 429 says so)."""
@@ -447,7 +473,9 @@ class AcpRunner(Runner):
                 cost = u.get("cost") or {}
                 if cost.get("amount") is not None and cost.get("currency", "USD") == "USD":
                     usage["cost"] = cost["amount"]
-        return "".join(got).strip()
+        # A provider's refusal is no handover: keep the conversation, try again.
+        text = "".join(got)
+        return "" if refusal_in(text, idle=True) else text.strip()
 
     def _hand_over(self, agent: str, conv: str, state: dict) -> bool:
         """Keep the handover for the agent's next conversation and retire
@@ -608,7 +636,8 @@ class AcpRunner(Runner):
                     on_message(m)
             if self.handover:
                 self._read_context(agent, state, conv)      # the step that ended the turn
-            if state.get("handover_due") and not cancel.is_set():
+            refused = self._refused(model, texts, calls)
+            if state.get("handover_due") and not cancel.is_set() and not refused:
                 state["handover"] = self._write_handover(conn, agent, state, conv, cwd, usage)
         except AcpError as e:
             return f"[error: {self.label}: {e}]"
@@ -625,6 +654,8 @@ class AcpRunner(Runner):
         self._record(agent, conv, model, t0, usage)
         if cancel.is_set():
             return "[error: turn cancelled]"
+        if refused:
+            return f"[error: {self.label}: {refused}]"
         handed = self._hand_over(agent, conv, state) if state.get("handover_due") else False
         if state.get("cut"):
             # Not a word with_retry waits out: the mail goes back, and the
@@ -646,6 +677,12 @@ class AcpRunner(Runner):
             return (f"[error: {self.label}: conversation {conv} had lost the team's tools; "
                     "it is retired and the next turn starts a new one]")
         return "".join(texts).strip()
+
+    def _refused(self, model: str | None, texts: list[str], calls: dict) -> str | None:
+        from . import pools
+        cfg = pools.config(self.team_dir) if self.team_dir else {}
+        return refusal_in("".join(texts), [p for n in pools.of(cfg, model) for p in cfg[n]["out_patterns"]],
+                          idle=not calls)
 
     def _set_model(self, conn, conv, res, model, deadline, on_message) -> str | None:
         """Put the session on `model` if it is not on it. An error to return,

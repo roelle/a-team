@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.1"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.2"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.1"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.2"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -896,7 +896,15 @@ carries the agent's brief, because ACP has no system prompt.
   so give the team one of its own: put `{"toolPermission": "strict"}` in
   `DIR/antigravity-cli/settings.json` and run
   `"command": ["agy", "acp", "--gemini_dir", "DIR"]`. With that, agy 1.6.3
-  passed every check above.
+  passed every check above. Another build of the CLI may read its settings
+  from another place under `DIR`, and says nothing of a file it does not
+  read: if the check still finds writes to the temporary directory unasked,
+  that is what happened.
+- **A refusal worded as a reply is a failure.** `agy acp` ends a turn its
+  provider refused as if it had gone well, with the refusal as the agent's
+  text ("⚠ You have exhausted your quota on this model."). A turn that ends
+  on such a line is a failed turn: its mail goes back, and the agent moves
+  to its next model.
 - **The harness's own config is used as is:** providers, sign-ins,
   `AGENTS.md`. Keys come from the supervisor's environment, never the roster.
 - **Policy covers only what the harness asks about.** A permission request
@@ -2904,7 +2912,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.1"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.2"
 python -m ateam.supervisor --version
 ```
 
