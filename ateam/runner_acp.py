@@ -99,8 +99,8 @@ Say, briefly and concretely:
 Reply with the handover itself: no preamble, no advice for others. Plain text or short lists, as long as it needs to be and no longer."""
 PROTOCOL_VERSION = 1
 
-#: Harnesses by name. OpenCode and `agy acp` (as a "command") have been run
-#: others are their documented ACP commands.
+#: Harnesses by name. OpenCode has been run against this runner, and
+#: `agy acp` (as a "command"); the others are their documented ACP commands.
 PRESETS = {
     "opencode": {"command": ["opencode", "acp"], "plugin_dir": "opencode",
                  "env": {"OPENCODE_DISABLE_AUTOUPDATE": "1"}},
