@@ -125,6 +125,35 @@ def test_a_failed_deliver_is_an_error_not_an_exception(host, monkeypatch):
     assert reply.startswith("[error:") and "session not found" in reply
 
 
+def test_a_delivery_answered_too_late_is_not_sent_again(host, monkeypatch):
+    """The host took the message; only its answer was late. Taken as a
+    failure, the same job was delivered three times in twenty seconds."""
+    td, log, config = host
+    monkeypatch.setenv("FAKE_HOST_SLOW", "3")
+    config.update(start_timeout=1, timeout=5)
+    sup = Supervisor(["tpm", "coder"], HostRunner(config), quiet=True, poll=0.05,
+                     require_review=False)
+    load_transport("user").send("coder", "UNIQUE-JOB")
+    try:
+        assert sup.run_until_idle() == 1
+    finally:
+        sup.close()
+    sends = [c for c in calls(log) if c["call"] == "send"]
+    assert len([c for c in sends if "UNIQUE-JOB" in c["message"]]) == 1
+    events = (td / "events.jsonl").read_text()
+    assert "host_deliver_unconfirmed" in events and '"failure"' not in events
+
+
+def test_a_delivery_that_never_landed_is_cancelled_before_the_mail_goes_back(host, monkeypatch):
+    td, log, config = host
+    runner = HostRunner({**config, "start_timeout": 1})
+    runner.wake("coder", "warm up")           # conversation exists now
+    monkeypatch.setenv("FAKE_HOST_LOST", "1")
+    reply = runner.wake("coder", "lost")
+    assert reply.startswith("[error:") and "timed out" in reply and "never confirmed" in reply
+    assert [c["call"] for c in calls(log)][-1] == "cancel"
+
+
 def test_token_counts_from_the_stop_hook_are_recorded(host):
     td, log, config = host
     HostRunner(config).wake("coder", "hi")

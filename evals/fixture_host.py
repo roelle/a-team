@@ -13,6 +13,8 @@ which is the whole of "register before you deliver".
     FAKE_HOST_DELAY     seconds before the turn "ends" (default 0.2)
     FAKE_HOST_HANG      if set, the turn never ends
     FAKE_HOST_FAIL      if set, `send` exits 1
+    FAKE_HOST_SLOW      seconds `send` takes to answer once it has the message
+    FAKE_HOST_LOST      if set, `send` never answers and the message is lost
     FAKE_HOST_MODELS    what `models` prints (a JSON list)
     FAKE_HOST_JUDGE     what `judge` prints
 
@@ -68,12 +70,15 @@ def main(argv):
     elif cmd == "send":
         conv = argval(args, "--conversation")
         message = argval(args, "--message") or sys.stdin.read()
+        if os.environ.get("FAKE_HOST_LOST"):
+            time.sleep(30)
         log(call="send", conversation=conv, message=message,
             registered=registered(conv), agent_env=os.environ.get("ATEAM_AGENT"))
         if os.environ.get("FAKE_HOST_FAIL"):
             sys.stderr.write("session not found\n")
             return 1
         end_turn_later(conv)
+        time.sleep(float(os.environ.get("FAKE_HOST_SLOW", "0")))
     elif cmd == "cancel":
         log(call="cancel", conversation=args[0])
     elif cmd == "models":

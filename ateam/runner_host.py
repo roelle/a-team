@@ -54,6 +54,16 @@ message was delivered. Not "when the file appears" and not delete-then-wait:
 a previous turn's line can land after the delete, and the runner would then
 schedule into an agent still working.
 
+## A delivery that was never confirmed
+
+A `deliver` command that exits nonzero did not deliver: the turn fails and
+its mail goes back. One that is still running after `start_timeout` says
+neither. The host may have the message and be working on it, and sending the
+mail again gave the agent the same job a second and third time. So the turn
+is taken as begun: the stop hook ends it as usual, and if no line comes, the
+turn's own timeout sends `cancel` before the mail goes back. It is logged as
+a `host_deliver_unconfirmed` event.
+
 ## A reply the stop hook never reports
 
 Some hosts fire the stop hook only when every background command has
@@ -570,7 +580,16 @@ class HostRunner(Runner):
             before = len(self._lines(signal))
             self._watermark(conv, before)
             self._note_untracked(agent, conv, before)
-            self._deliver(agent, conv, message)
+            try:
+                self._deliver(agent, conv, message)
+            except subprocess.TimeoutExpired:
+                # See "A delivery that was never confirmed".
+                handle["unconfirmed"] = True
+                try:
+                    self.observer.record_event("host_deliver_unconfirmed", agent=agent,
+                                               conversation=conv, after_s=self.start_timeout)
+                except Exception:
+                    pass
         except Exception as e:                      # noqa: BLE001 - report, never raise
             handle["error"] = f"[error: {agent} failed: {type(e).__name__}: {e}]"
             handle["raised"] = repr(e)
@@ -606,7 +625,9 @@ class HostRunner(Runner):
             # Cancel on timeout: a turn that outlives its clock kept executing
             # and overwrote another agent's files.
             self._cancel(agent, conv)
-            err = f"[error: {agent} timed out after {handle.get('timeout', self.timeout):.0f}s; cancel sent]"
+            unsure = "; its delivery was never confirmed" if handle.get("unconfirmed") else ""
+            err = (f"[error: {agent} timed out after {handle.get('timeout', self.timeout):.0f}s; "
+                   f"cancel sent{unsure}]")
             self._record_failure(agent, conv, err, handle)
             return err
         dur = time.time() - handle["started"]

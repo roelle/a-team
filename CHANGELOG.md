@@ -7,6 +7,19 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.61.3] - 2026-12-29
+
+### Fixed
+- **`HostRunner` no longer sends an agent the same mail again because the
+  host was slow to answer.** A `deliver` command still running after
+  `start_timeout` was taken as a failed delivery and its mail went back,
+  though the host may have had the message and been working on it. On a fake
+  host that answered late, one job was delivered three times in 20 seconds.
+  The turn is now taken as begun and logged as `host_deliver_unconfirmed`.
+  The stop hook ends it, and if none comes, the turn's own timeout sends
+  `cancel` before the mail goes back. A command that exits nonzero is still
+  a failed delivery at once.
+
 ## [4.61.2] - 2026-12-24
 
 ### Fixed
@@ -2825,7 +2838,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.2...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.3...HEAD
+[4.61.3]: https://github.com/roelle/a-team/compare/v4.61.2...v4.61.3
 [4.61.2]: https://github.com/roelle/a-team/compare/v4.61.1...v4.61.2
 [4.61.1]: https://github.com/roelle/a-team/compare/v4.61.0...v4.61.1
 [4.61.0]: https://github.com/roelle/a-team/compare/v4.60.0...v4.61.0
