@@ -12,7 +12,7 @@ beside the conversation.
 ## Run it
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.3"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.62.0"
 a-team
 ```
 

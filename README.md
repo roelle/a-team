@@ -17,11 +17,11 @@ It is also a lab for watching agent teams fail. Most of what is interesting here
 ## Install
 
 ```bash
-pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.3"
+pipx install "a-team @ git+https://github.com/roelle/a-team.git@v4.62.0"
 a-team
 ```
 
-Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.3"`.
+Or with [uv](https://docs.astral.sh/uv/): `uv tool install "a-team @ git+https://github.com/roelle/a-team.git@v4.62.0"`.
 
 It opens your browser, shows what this machine can run agents on, and creates a team. It takes no keys; put an API key in the environment you start it from.
 
@@ -432,7 +432,7 @@ so the installable surface stays dependency-free:
 
 | module | needs | used by |
 |---|---|---|
-| everything else: the four MCP servers (`mcp_bus`, `mcp_memory`, `mcp_tasks`, `mcp_self`), `supervisor`, `tasks`, `policy`, `hook_pre_tool_use`, `hook_stop`, `runner`, `runner_agy`, `runner_acp`, `runner_host`, `transport*`, `memory*`, `observer*`, `doctor`, `lifecycle`, … | **stdlib only** | the agy plugin, any MCP host, reactive dispatch |
+| everything else: the four MCP servers (`mcp_bus`, `mcp_memory`, `mcp_tasks`, `mcp_self`), `supervisor`, `tasks`, `policy`, `hook_pre_tool_use`, `hook_stop`, `runner`, `runner_agy`, `runner_acp`, `runner_host`, `host_http`, `transport*`, `memory*`, `observer*`, `doctor`, `lifecycle`, … | **stdlib only** | the agy plugin, any MCP host, reactive dispatch |
 | `sdk_agent`, `sdk_cli`, `runner_sdk`, `runner_mixed` | `google-antigravity` | SDK agent, CLI, and SDK/mixed runners |
 
 `python -m ateam.install_check --list` prints the stdlib-only set exactly; it
@@ -1055,6 +1055,44 @@ configured is skipped:
 | `mark_read` | a turn ended without a message or @mention to the operator | `{conversation, agent}` | |
 | `quota` | the supervisor, every few minutes, on a team with `model_pools` | nothing | what is left: `{"limits": [...]}`, see "Models that share a quota" |
 | `judge` | recall, trigger and prediction judging with `"judge_via": "runner"` | `{prompt, model}` | the model's answer |
+
+**A host with a local HTTPS service can be asked directly**, with no command
+launched for each operation. The runner config's `"transport"` describes
+start, deliver, cancel and any of the verbs above as requests, and each one
+not described there stays a command:
+
+```json
+"transport": {
+  "type": "local_https", "protocol": "connect_json",
+  "discover_argv": ["host", "local-url"],
+  "auth": {"token_file": "~/.host/token", "header": "X-Csrf-Token"},
+  "tls": {"ca_file": "~/.host/cert.pem", "server_name": "localhost"},
+  "start": {"endpoint": "/Start", "response_path": "conversation_id",
+            "body": {"agent": "{agent}", "model": "{model}", "prompt": "{prompt}"}},
+  "deliver": {"endpoint": "/Deliver", "body": {"id": "{conversation}", "text": "{message}"}},
+  "list_models": {"endpoint": "/Models", "response_path": "response.models",
+                  "fields": {"id": "modelId", "label": "displayName"}}
+}
+```
+
+- The address is a fixed `"url"`, or what `discover_argv` prints. It is asked
+  for once, and again when the host is not there any more. Only `https://` on
+  this machine is accepted.
+- The certificate is always verified. `ca_file` may be the host's own
+  self-signed one; `server_name` is the name in it, when that is not the
+  address.
+- The token file must be yours and mode 600. It is read for each request and
+  never logged.
+- A request that got no answer is not sent again: the stop hook or the
+  turn's timeout settles it. An error answer is a failed delivery, except
+  one that says the host stopped waiting (HTTP 408, 499, 502 or 504, or
+  Connect's `canceled` and `deadline_exceeded`).
+- A command gets the agent and team in its environment; a request has only
+  its body, so put `{agent}` and `{team_dir}` there if the host needs them.
+
+`python -m ateam.host_http --team-dir DIR` checks it against the running
+host and starts nothing. `ateam/host_http.py` has the details. It has run
+against a fake service only (`evals/test_host_http.py`).
 
 A host that reads a hooks file gets one per agent from
 `python -m ateam.install_plugin --hooks-out FILE --agent NAME`: the team's
@@ -2912,7 +2950,7 @@ Releases follow [Semantic Versioning](https://semver.org/), tagged
 in [RELEASING.md](RELEASING.md). Pin a tag rather than `main`:
 
 ```bash
-pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.61.3"
+pip install "a-team @ git+https://github.com/roelle/a-team.git@v4.62.0"
 python -m ateam.supervisor --version
 ```
 

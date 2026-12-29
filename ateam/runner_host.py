@@ -59,7 +59,8 @@ schedule into an agent still working.
 A `deliver` command that exits nonzero did not deliver: the turn fails and
 its mail goes back. One that is still running after `start_timeout` says
 neither. The host may have the message and be working on it, and sending the
-mail again gave the agent the same job a second and third time. So the turn
+mail again gave the agent the same job a second and third time. (Nor does a
+request that got no answer: see "Requests instead of commands".) So the turn
 is taken as begun: the stop hook ends it as usual, and if no line comes, the
 turn's own timeout sends `cancel` before the mail goes back. It is logged as
 a `host_deliver_unconfirmed` event.
@@ -121,6 +122,12 @@ times out exactly as it did. A probe that cannot run (a missing glob, a command
 that errors) is not activity, and is logged as a `host_activity` event the
 first time it fails.
 
+## Requests instead of commands
+
+A host with a service of its own on this machine can be asked over HTTPS,
+without launching a command each time: "transport" describes each operation
+as a request, and any of them can stay a command. See ateam.host_http.
+
 ## Optional verbs
 
 Every custom host needs the same few operations beyond start and deliver,
@@ -159,6 +166,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import host_http
 from .runner import Runner
 
 PRIMER = ("This session was created by the team supervisor. Nothing is "
@@ -199,6 +207,7 @@ class HostRunner(Runner):
         self.poll_seconds = float(c.get("poll_seconds", 0.5))
         self.primer = c.get("primer") or PRIMER
         self.model_map = dict(c.get("model_map") or {})
+        self.http = self._transport(c)
         self.extra_env = dict(c.get("env") or {})
         caps = c.get("capabilities") or {}
         self.supports_audit = bool(caps.get("supports_audit", False))
@@ -242,11 +251,30 @@ class HostRunner(Runner):
         # at its current length: what happened before anyone was watching
         # is history, not news.
         self._seen: dict[str, int] = self._load_seen()
-        missing = [k for k, v in (("start", self.start_argv), ("deliver", self.deliver_argv),
+        missing = [k for k, v in (("start", self.start_argv or "start" in self.http),
+                                  ("deliver", self.deliver_argv or "deliver" in self.http),
                                   ("signal_dir", self.signal_dir)) if not v]
         if missing:
             raise SystemExit(f"runner_host: ATEAM_RUNNER_CONFIG is missing "
                              f"{', '.join(missing)}; see the module docstring")
+
+    @staticmethod
+    def _transport(config: dict):
+        """The host's own service ("transport", ateam.host_http), or {}."""
+        if not config.get("transport"):
+            return {}
+        try:
+            http = host_http.LocalHTTPS(config["transport"],
+                                        timeout=float(config.get("start_timeout", 120)))
+        except host_http.ConfigError as e:
+            raise SystemExit(f"runner_host: {e}; see ateam.host_http") from None
+        commands = {k for k in ("start", "deliver", "cancel") if config.get(k)}
+        commands |= {k for k, v in (config.get("verbs") or {}).items() if v}
+        twice = sorted(commands & set(http.operations))
+        if twice:
+            raise SystemExit(f"runner_host: {', '.join(twice)} is both a command and a "
+                             f"request in \"transport\"; keep one")
+        return http
 
     # --- host-facing -------------------------------------------------------
 
@@ -266,7 +294,12 @@ class HostRunner(Runner):
         "models": a list of ids, or of {"id", "label"}."""
         argv = ((config or {}).get("verbs") or {}).get("list_models")
         raw = None
-        if argv:
+        if (((config or {}).get("transport") or {}).get("list_models")):
+            try:
+                raw = cls._transport(config).models()
+            except (SystemExit, host_http.Refused, host_http.Unconfirmed):
+                raw = None
+        elif argv:
             try:
                 out = run_verb(argv, None, timeout=float((config or {}).get("start_timeout", 120)))
                 raw = json.loads(out) if out else None
@@ -281,9 +314,12 @@ class HostRunner(Runner):
         """Run an optional verb; its stdout, or None when it is not
         configured or failed (logged as a `host_verb` event)."""
         argv = self.verbs.get(name)
-        if not argv:
+        if not argv and name not in self.http:
             return None
         try:
+            if name in self.http:
+                out = self.http.request(name, **(payload or {}), team_dir=str(self.team_dir))
+                return out if isinstance(out, str) else json.dumps(out)
             return run_verb(self._fill(argv, agent=agent, **{k: str(v) for k, v in (payload or {}).items()
                                                               if k not in ("agent", "prompt")}),
                             payload, timeout=self.start_timeout, env=self._env(agent) if agent else None)
@@ -344,14 +380,18 @@ class HostRunner(Runner):
         and _env(), without running anything. `deliver` is shown too, since
         that is the other half of what the host is given.
         """
-        if not self.start_argv:
-            return None
-        command = self._fill(self.start_argv, agent=agent,
-                             model=self.model_for(agent), prompt=self.primer)
-        return {"command": command,
-                "deliver": self._fill(self.deliver_argv, agent=agent,
-                                      conversation="{conversation}",
-                                      model=self.model_for(agent), message=""),
+        model, td = self.model_for(agent), str(self.team_dir)
+
+        def shown(name, argv, **values):
+            if name not in self.http:
+                return self._fill(argv, agent=agent, model=model, **values)
+            op = self.http.operations[name]
+            return {"endpoint": op["endpoint"], "body": host_http.fill(
+                op["body"], {"agent": agent, "model": model, "team_dir": td, **values})}
+
+        return {"command": shown("start", self.start_argv, prompt=self.primer),
+                "deliver": shown("deliver", self.deliver_argv,
+                                 conversation="{conversation}", message=""),
                 "env": self._env(agent)}
 
     @property
@@ -419,6 +459,9 @@ class HostRunner(Runner):
         return str(doc) if doc else ""
 
     def _start(self, agent: str) -> str:
+        if "start" in self.http:
+            return self.http.start(agent=agent, model=self.model_for(agent),
+                                   prompt=self.primer, team_dir=str(self.team_dir))
         argv = self._fill(self.start_argv, agent=agent, model=self.model_for(agent),
                           prompt=self.primer)
         r = subprocess.run(argv, capture_output=True, text=True,
@@ -432,6 +475,10 @@ class HostRunner(Runner):
         return conv
 
     def _deliver(self, agent: str, conversation: str, message: str) -> None:
+        if "deliver" in self.http:
+            self.http.request("deliver", agent=agent, conversation=conversation, message=message,
+                              model=self.model_for(agent), team_dir=str(self.team_dir))
+            return
         values = dict(agent=agent, conversation=conversation,
                       model=self.model_for(agent),
                       message="" if self.deliver_stdin else message)
@@ -443,6 +490,16 @@ class HostRunner(Runner):
             raise RuntimeError(f"deliver exited {r.returncode}: {(r.stderr or '').strip()[:300]}")
 
     def _cancel(self, agent: str, conversation: str) -> None:
+        if "cancel" in self.http:
+            try:
+                self.http.request("cancel", agent=agent, conversation=conversation,
+                                  team_dir=str(self.team_dir))
+            except (host_http.Refused, host_http.Unconfirmed) as e:
+                try:
+                    self.observer.record_event("host_cancel", agent=agent, error=str(e)[:300])
+                except Exception:
+                    pass
+            return
         if not self.cancel_argv:
             return
         try:
@@ -580,14 +637,16 @@ class HostRunner(Runner):
             before = len(self._lines(signal))
             self._watermark(conv, before)
             self._note_untracked(agent, conv, before)
+            sent = time.monotonic()
             try:
                 self._deliver(agent, conv, message)
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired, host_http.Unconfirmed):
                 # See "A delivery that was never confirmed".
                 handle["unconfirmed"] = True
                 try:
                     self.observer.record_event("host_deliver_unconfirmed", agent=agent,
-                                               conversation=conv, after_s=self.start_timeout)
+                                               conversation=conv,
+                                               after_s=round(time.monotonic() - sent, 1))
                 except Exception:
                     pass
         except Exception as e:                      # noqa: BLE001 - report, never raise
@@ -659,7 +718,7 @@ class HostRunner(Runner):
                                       **tokens, **self.meta_for(agent))
         except Exception:
             pass
-        if "mark_read" in self.verbs and not self._told_operator(agent, handle["started"]):
+        if ("mark_read" in self.verbs or "mark_read" in self.http) and not self._told_operator(agent, handle["started"]):
             # Nothing for the operator: the host's unread mark would only
             # send them to a conversation with nothing in it for them.
             self.verb("mark_read", {"conversation": conv, "agent": agent}, agent)

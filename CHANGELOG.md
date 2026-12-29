@@ -7,6 +7,24 @@ the README for what counts as the public surface.
 
 ## [Unreleased]
 
+## [4.62.0] - 2026-12-29
+
+### Added
+- **`HostRunner` can call a host's own local HTTPS service instead of
+  launching a command for each operation** (asked for downstream). The
+  runner config's `"transport"` describes start, deliver, cancel and the
+  optional verbs as JSON requests, plain or Connect's unary JSON; whatever
+  is not described there stays a command, and the stop hook is unchanged.
+  The address is fixed or printed by a discovery command, and only https on
+  this machine is accepted. The certificate is always verified, no redirect
+  is followed, and the token is read from a private file and never logged. A
+  request that may have reached the host is never sent again. See
+  `ateam/host_http.py`.
+- `python -m ateam.host_http --team-dir DIR` checks that configuration
+  against the running host. It starts no conversation.
+
+Only a fake service has been run against it so far.
+
 ## [4.61.3] - 2026-12-29
 
 ### Fixed
@@ -2838,7 +2856,8 @@ MCP memory server.
 ## [1.0] - 2026-09-08
 Milestone tag (pre-semver).
 
-[Unreleased]: https://github.com/roelle/a-team/compare/v4.61.3...HEAD
+[Unreleased]: https://github.com/roelle/a-team/compare/v4.62.0...HEAD
+[4.62.0]: https://github.com/roelle/a-team/compare/v4.61.3...v4.62.0
 [4.61.3]: https://github.com/roelle/a-team/compare/v4.61.2...v4.61.3
 [4.61.2]: https://github.com/roelle/a-team/compare/v4.61.1...v4.61.2
 [4.61.1]: https://github.com/roelle/a-team/compare/v4.61.0...v4.61.1
